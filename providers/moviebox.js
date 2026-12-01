@@ -1,0 +1,1510 @@
+/**
+ * MovieBox Provider Plugin for Nuvio / Universal Streaming Architecture
+ *
+ * Standalone Zero-Server extraction for MovieBox (aoneroom / moviebox):
+ *  - Pure-JS MD5 / HMAC-MD5 / Base64 fallback (works with or without crypto-js)
+ *  - Dynamic visitor-login / x-user session bootstrap with X-Client-Build signing
+ *  - Supports Movies, TV Series (all seasons/episodes), and Anime (with TMDB & IMDb IDs)
+ *  - Multi-quality extraction (4K/2160p, 1080p, 720p, 480p, 360p) across MP4 & DASH
+ *  - Multi-Audio dub discovery (Hindi, English, Tamil, Telugu, Malayalam, Japanese, etc.)
+ *  - Subtitle extraction with anti-placeholder filtering
+ */
+
+(function () {
+  'use strict';
+
+  var HOST_POOL = [
+    'https://api6.aoneroom.com',
+    'https://api5.aoneroom.com',
+    'https://api4.aoneroom.com',
+    'https://api4sg.aoneroom.com',
+    'https://api3.aoneroom.com',
+    'https://api6sg.aoneroom.com',
+    'https://api.inmoviebox.com'
+  ];
+
+  var BOOTSTRAP_FALLBACK_URL =
+    'https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1';
+
+  var TMDB_KEYS = [
+    '1865f43a0549ca50d341dd9ab8b29f49',
+    '439c478a771f35c05022f9feabcca01c',
+    '6dc830f9624b43261325bed3bf7d0dfa',
+    '5f39fd16e987a9e3fce30d55cf09b438'
+  ];
+  var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
+  var TMDB_MIRROR_URL = 'https://db.wecollege.net/3';
+
+  var SECRET_KEY_DEFAULT_B64 = 'NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==';
+  var STOCK_CERT_SHA256 = '03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410';
+  var BUILD_TAG_SALT = 'oneroom';
+  var DASH_STREAM_REFERER = 'https://sportslive.wine';
+
+  var PACKAGE_NAME = 'com.community.oneroom';
+  var VERSION_NAME = '4.0.01.0813.03';
+  var VERSION_CODES = [50020117, 50020118, 50020119, 50020120, 50020121];
+  var ANDROID_VERSIONS = [
+    ['11', 'RP1A.200720.011'],
+    ['12', 'S1B.220414.015'],
+    ['13', 'TQ2A.230405.003']
+  ];
+  var DEVICE_MODELS = [
+    ['Redmi', '23078RKD5C'],
+    ['Redmi', '2201117TY'],
+    ['Redmi', '2201117TG'],
+    ['Redmi', '22101316G'],
+    ['Redmi', 'M2012K11AG']
+  ];
+  var IP_PREFIXES = ['103.241', '49.36', '117.195', '106.198', '122.162', '157.32', '182.70', '103.58'];
+
+  var RETRY_STATUSES = { 403: 1, 406: 1, 407: 1, 429: 1, 500: 1, 502: 1, 503: 1, 504: 1 };
+  var REQUEST_TIMEOUT_MS = 6000;
+  var MAX_HOST_ATTEMPTS = 4;
+
+  var OptionalCryptoJS = null;
+  if (typeof require === 'function') {
+    try {
+      OptionalCryptoJS = require('crypto-js');
+    } catch (e) {}
+  }
+
+  /* =========================================================================
+     Pure-JS UTF-8, Base64, MD5, and HMAC-MD5 (zero external dependencies)
+     ========================================================================= */
+
+  function utf8ToBytes(str) {
+    var out = [];
+    var s = String(str);
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) {
+        out.push(c);
+      } else if (c < 0x800) {
+        out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        var c2 = s.charCodeAt(++i);
+        var cp = 0x10000 + (((c & 0x3ff) << 10) | (c2 & 0x3ff));
+        out.push(
+          0xf0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 0x3f),
+          0x80 | ((cp >> 6) & 0x3f),
+          0x80 | (cp & 0x3f)
+        );
+      } else {
+        out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+      }
+    }
+    return out;
+  }
+
+  function bytesToUtf8(bytes) {
+    var out = '';
+    var i = 0;
+    while (i < bytes.length) {
+      var b1 = bytes[i++];
+      if (b1 < 0x80) {
+        out += String.fromCharCode(b1);
+      } else if ((b1 & 0xe0) === 0xc0) {
+        var b2 = bytes[i++];
+        out += String.fromCharCode(((b1 & 0x1f) << 6) | (b2 & 0x3f));
+      } else if ((b1 & 0xf0) === 0xe0) {
+        var b2e = bytes[i++];
+        var b3e = bytes[i++];
+        out += String.fromCharCode(((b1 & 0x0f) << 12) | ((b2e & 0x3f) << 6) | (b3e & 0x3f));
+      } else {
+        var b2f = bytes[i++];
+        var b3f = bytes[i++];
+        var b4f = bytes[i++];
+        var cp = (((b1 & 0x07) << 18) | ((b2f & 0x3f) << 12) | ((b3f & 0x3f) << 6) | (b4f & 0x3f)) - 0x10000;
+        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+      }
+    }
+    return out;
+  }
+
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  function base64DecodeBytes(input) {
+    var clean = String(input || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
+    while (clean.length % 4 !== 0) clean += '=';
+    var out = [];
+    for (var i = 0; i < clean.length; i += 4) {
+      var e1 = B64_CHARS.indexOf(clean.charAt(i));
+      var e2 = B64_CHARS.indexOf(clean.charAt(i + 1));
+      var e3 = clean.charAt(i + 2) === '=' ? -1 : B64_CHARS.indexOf(clean.charAt(i + 2));
+      var e4 = clean.charAt(i + 3) === '=' ? -1 : B64_CHARS.indexOf(clean.charAt(i + 3));
+      out.push((e1 << 2) | (e2 >> 4));
+      if (e3 !== -1) out.push(((e2 & 15) << 4) | (e3 >> 2));
+      if (e4 !== -1) out.push(((e3 & 3) << 6) | e4);
+    }
+    return out;
+  }
+
+  function base64EncodeBytes(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b1 = bytes[i];
+      var has2 = i + 1 < bytes.length;
+      var has3 = i + 2 < bytes.length;
+      var b2 = has2 ? bytes[i + 1] : 0;
+      var b3 = has3 ? bytes[i + 2] : 0;
+      out += B64_CHARS.charAt(b1 >> 2);
+      out += B64_CHARS.charAt(((b1 & 3) << 4) | (b2 >> 4));
+      out += has2 ? B64_CHARS.charAt(((b2 & 15) << 2) | (b3 >> 6)) : '=';
+      out += has3 ? B64_CHARS.charAt(b3 & 63) : '=';
+    }
+    return out;
+  }
+
+  var MD5_S = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+  ];
+  var MD5_K = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+  ];
+
+  function md5Bytes(inputBytes) {
+    var msg = inputBytes.slice();
+    var origBitLen = msg.length * 8;
+    msg.push(0x80);
+    while (msg.length % 64 !== 56) msg.push(0);
+    var lowBits = origBitLen >>> 0;
+    var highBits = Math.floor(origBitLen / 4294967296) >>> 0;
+    for (var b = 0; b < 4; b++) msg.push((lowBits >>> (b * 8)) & 0xff);
+    for (var b2 = 0; b2 < 4; b2++) msg.push((highBits >>> (b2 * 8)) & 0xff);
+
+    var a0 = 0x67452301;
+    var b0 = 0xefcdab89;
+    var c0 = 0x98badcfe;
+    var d0 = 0x10325476;
+
+    for (var offset = 0; offset < msg.length; offset += 64) {
+      var M = new Array(16);
+      for (var j = 0; j < 16; j++) {
+        var idx = offset + j * 4;
+        M[j] = msg[idx] | (msg[idx + 1] << 8) | (msg[idx + 2] << 16) | (msg[idx + 3] << 24);
+      }
+
+      var A = a0;
+      var B = b0;
+      var C = c0;
+      var D = d0;
+
+      for (var i = 0; i < 64; i++) {
+        var F;
+        var g;
+        if (i < 16) {
+          F = (B & C) | (~B & D);
+          g = i;
+        } else if (i < 32) {
+          F = (D & B) | (~D & C);
+          g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+          F = B ^ C ^ D;
+          g = (3 * i + 5) % 16;
+        } else {
+          F = C ^ (B | ~D);
+          g = (7 * i) % 16;
+        }
+        var sum = (A + F + MD5_K[i] + M[g]) | 0;
+        var s = MD5_S[i];
+        var rot = (sum << s) | (sum >>> (32 - s));
+        A = D;
+        D = C;
+        C = B;
+        B = (B + rot) | 0;
+      }
+
+      a0 = (a0 + A) | 0;
+      b0 = (b0 + B) | 0;
+      c0 = (c0 + C) | 0;
+      d0 = (d0 + D) | 0;
+    }
+
+    var words = [a0, b0, c0, d0];
+    var digest = [];
+    for (var w = 0; w < 4; w++) {
+      digest.push(
+        words[w] & 0xff,
+        (words[w] >>> 8) & 0xff,
+        (words[w] >>> 16) & 0xff,
+        (words[w] >>> 24) & 0xff
+      );
+    }
+    return digest;
+  }
+
+  function md5HexFromBytes(bytes) {
+    var d = md5Bytes(bytes);
+    var hex = '';
+    for (var i = 0; i < d.length; i++) {
+      var h = d[i].toString(16);
+      hex += h.length === 1 ? '0' + h : h;
+    }
+    return hex;
+  }
+
+  function hmacMd5Bytes(keyBytes, messageBytes) {
+    var k = keyBytes.slice();
+    if (k.length > 64) k = md5Bytes(k);
+    while (k.length < 64) k.push(0);
+    var oPad = new Array(64);
+    var iPad = new Array(64);
+    for (var i = 0; i < 64; i++) {
+      oPad[i] = k[i] ^ 0x5c;
+      iPad[i] = k[i] ^ 0x36;
+    }
+    var inner = md5Bytes(iPad.concat(messageBytes));
+    return md5Bytes(oPad.concat(inner));
+  }
+
+  var SECRET_KEY_BYTES = (function () {
+    var first = bytesToUtf8(base64DecodeBytes(SECRET_KEY_DEFAULT_B64));
+    return base64DecodeBytes(first);
+  })();
+
+  function hmacMd5Base64(canonicalString) {
+    if (OptionalCryptoJS && OptionalCryptoJS.HmacMD5 && OptionalCryptoJS.enc) {
+      try {
+        var keyWordArr = OptionalCryptoJS.enc.Base64.parse(
+          OptionalCryptoJS.enc.Base64.parse(SECRET_KEY_DEFAULT_B64).toString(OptionalCryptoJS.enc.Utf8)
+        );
+        return OptionalCryptoJS.HmacMD5(canonicalString, keyWordArr).toString(OptionalCryptoJS.enc.Base64);
+      } catch (e) {}
+    }
+    return base64EncodeBytes(hmacMd5Bytes(SECRET_KEY_BYTES, utf8ToBytes(canonicalString)));
+  }
+
+  /* =========================================================================
+     Session, Client Identity, and Request Signing
+     ========================================================================= */
+
+  var sessionIdentity = null;
+  var bearerToken = '';
+  var bootstrapPromise = null;
+  var activeHostIndex = 0;
+
+  function randomHex(len) {
+    var chars = '0123456789abcdef';
+    var out = '';
+    for (var i = 0; i < len; i++) {
+      out += chars.charAt(Math.floor(Math.random() * 16));
+    }
+    return out;
+  }
+
+  function pickRandom(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function getSessionIdentity() {
+    if (sessionIdentity) return sessionIdentity;
+    var android = pickRandom(ANDROID_VERSIONS);
+    var device = pickRandom(DEVICE_MODELS);
+    var versionCode = pickRandom(VERSION_CODES);
+    var gaid = randomHex(8) + '-' + randomHex(4) + '-' + randomHex(4) + '-' + randomHex(4) + '-' + randomHex(12);
+    var ipPrefix = pickRandom(IP_PREFIXES);
+    var ipC = Math.floor(Math.random() * 250) + 1;
+    var ipD = Math.floor(Math.random() * 250) + 1;
+
+    sessionIdentity = {
+      deviceId: randomHex(32),
+      gaid: gaid,
+      brand: device[0],
+      model: device[1],
+      osVersion: android[0],
+      buildId: android[1],
+      versionCode: versionCode,
+      spoofedIp: ipPrefix + '.' + ipC + '.' + ipD,
+      userAgent:
+        PACKAGE_NAME + '/' + versionCode +
+        ' (Linux; U; Android ' + android[0] + '; en_US; ' + device[1] +
+        '; Build/' + android[1] + '; Cronet/135.0.7012.3)'
+    };
+    return sessionIdentity;
+  }
+
+  function decodeJwtExpiry(token) {
+    try {
+      var parts = String(token || '').split('.');
+      if (parts.length < 2) return 0;
+      var payload = JSON.parse(bytesToUtf8(base64DecodeBytes(parts[1])));
+      return Number(payload && payload.exp) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function isTokenValid(token) {
+    if (!token) return false;
+    var exp = decodeJwtExpiry(token);
+    if (!exp) return true;
+    return exp > Math.floor(Date.now() / 1000) + 3600;
+  }
+
+  function generateXClientToken(ts) {
+    var tsStr = String(ts);
+    var rev = tsStr.split('').reverse().join('');
+    return tsStr + ',' + md5HexFromBytes(utf8ToBytes(rev));
+  }
+
+  function generateXClientBuild(ts) {
+    var sec = Math.floor(ts / 1000);
+    var ms = String(ts % 1000);
+    while (ms.length < 3) ms = '0' + ms;
+    var rand = Math.floor(Math.random() * 1000);
+    var stamp = String(sec) + ms + '000' + String(rand);
+    var hash = md5HexFromBytes(utf8ToBytes(STOCK_CERT_SHA256 + BUILD_TAG_SALT + stamp));
+    return stamp + '.' + hash;
+  }
+
+  function parseUrlParts(urlStr) {
+    try {
+      var u = new URL(urlStr);
+      var entries = [];
+      u.searchParams.forEach(function (val, key) {
+        entries.push([key, val]);
+      });
+      entries.sort(function (a, b) {
+        return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+      });
+      var q = entries.map(function (kv) { return kv[0] + '=' + kv[1]; }).join('&');
+      return {
+        host: u.host,
+        canonicalPath: q ? u.pathname + '?' + q : u.pathname,
+        raw: u
+      };
+    } catch (e) {
+      var noProto = String(urlStr).replace(/^https?:\/\/[^/]+/, '');
+      var qIdx = noProto.indexOf('?');
+      var path = qIdx === -1 ? noProto : noProto.slice(0, qIdx);
+      var query = qIdx === -1 ? '' : noProto.slice(qIdx + 1);
+      if (query) {
+        var pairs = query.split('&').filter(Boolean).map(function (seg) {
+          var eq = seg.indexOf('=');
+          if (eq === -1) return [decodeURIComponent(seg), ''];
+          return [decodeURIComponent(seg.slice(0, eq)), decodeURIComponent(seg.slice(eq + 1))];
+        });
+        pairs.sort(function (a, b) {
+          return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+        });
+        query = pairs.map(function (kv) { return kv[0] + '=' + kv[1]; }).join('&');
+      }
+      var hostMatch = String(urlStr).match(/^https?:\/\/([^/]+)/);
+      return {
+        host: hostMatch ? hostMatch[1] : '',
+        canonicalPath: query ? path + '?' + query : path,
+        raw: null
+      };
+    }
+  }
+
+  function generateXTrSignature(method, accept, contentType, url, body, ts) {
+    var parsed = parseUrlParts(url);
+    var bodyLength = '';
+    var bodyHash = '';
+    if (body !== null && body !== undefined && body !== '') {
+      var allBytes = utf8ToBytes(body);
+      bodyLength = String(allBytes.length);
+      var slice = allBytes.length > 102400 ? allBytes.slice(0, 102400) : allBytes;
+      bodyHash = md5HexFromBytes(slice);
+    }
+    var canonical = [
+      method.toUpperCase(),
+      accept || '',
+      contentType || '',
+      bodyLength,
+      String(ts),
+      bodyHash,
+      parsed.canonicalPath
+    ].join('\n');
+    return String(ts) + '|2|' + hmacMd5Base64(canonical);
+  }
+
+  function buildSignedHeaders(method, url, body, customHeaders, includeAuth) {
+    var id = getSessionIdentity();
+    var ts = Date.now();
+    var headersIn = customHeaders || {};
+    var accept = headersIn.Accept || 'application/json';
+    var contentType = headersIn['Content-Type'] || (body !== null ? 'application/json; charset=utf-8' : 'application/json');
+    var buildTag = generateXClientBuild(ts);
+
+    var clientInfo = JSON.stringify({
+      package_name: PACKAGE_NAME,
+      version_name: VERSION_NAME,
+      version_code: id.versionCode,
+      os: 'android',
+      os_version: id.osVersion,
+      install_ch: 'ps',
+      device_id: id.deviceId,
+      install_store: 'ps',
+      gaid: id.gaid,
+      brand: id.brand,
+      model: id.model,
+      system_language: 'en',
+      net: 'NETWORK_WIFI',
+      region: 'US',
+      timezone: 'Asia/Kolkata',
+      sp_code: '40401',
+      'X-Play-Mode': '2',
+      'X-Client-Build': buildTag
+    });
+
+    var headers = {
+      'User-Agent': id.userAgent,
+      'Accept': accept,
+      'Content-Type': contentType,
+      'Connection': 'keep-alive',
+      'x-client-token': generateXClientToken(ts),
+      'x-tr-signature': generateXTrSignature(method, accept, contentType, url, body, ts),
+      'x-client-build': buildTag,
+      'x-client-info': clientInfo,
+      'x-client-status': '0',
+      'x-forwarded-for': id.spoofedIp
+    };
+
+    for (var key in headersIn) {
+      if (Object.prototype.hasOwnProperty.call(headersIn, key)) {
+        headers[key] = headersIn[key];
+      }
+    }
+    if (includeAuth && bearerToken) {
+      headers.Authorization = 'Bearer ' + bearerToken;
+    }
+    return headers;
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    var ms = timeoutMs || REQUEST_TIMEOUT_MS;
+    var timer;
+    var timeoutPromise = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        reject(new Error('Request timeout (' + ms + 'ms)'));
+      }, ms);
+    });
+    return Promise.race([fetch(url, options), timeoutPromise]).then(
+      function (res) {
+        clearTimeout(timer);
+        return res;
+      },
+      function (err) {
+        clearTimeout(timer);
+        throw err;
+      }
+    );
+  }
+
+  function absorbXUserHeader(res) {
+    if (!res || !res.headers || typeof res.headers.get !== 'function') return '';
+    var xUser = res.headers.get('x-user');
+    if (!xUser) return '';
+    try {
+      var parsed = JSON.parse(xUser);
+      if (parsed && parsed.token) {
+        bearerToken = parsed.token;
+        return parsed.token;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function replaceUrlOrigin(urlStr, newBase) {
+    return String(urlStr).replace(/^https?:\/\/[^/]+/, newBase);
+  }
+
+  function sendRawSignedRequest(method, pathOrUrl, body, customHeaders, includeAuth) {
+    var isFullUrl = /^https?:\/\//i.test(pathOrUrl);
+    var parsed = isFullUrl ? parseUrlParts(pathOrUrl) : null;
+    var targets;
+
+    if (isFullUrl && parsed && HOST_POOL.every(function (h) { return h.indexOf(parsed.host) === -1; })) {
+      targets = [pathOrUrl];
+    } else {
+      var relPath = isFullUrl ? String(pathOrUrl).replace(/^https?:\/\/[^/]+/, '') : pathOrUrl;
+      targets = [];
+      var hostCount = Math.min(MAX_HOST_ATTEMPTS, HOST_POOL.length);
+      for (var i = 0; i < hostCount; i++) {
+        var idx = (activeHostIndex + i) % HOST_POOL.length;
+        targets.push(HOST_POOL[idx] + relPath);
+      }
+    }
+
+    var attemptIndex = 0;
+    function tryNext() {
+      if (attemptIndex >= targets.length) {
+        return Promise.resolve({ ok: false, status: 0, data: null, authError: false });
+      }
+      var targetUrl = targets[attemptIndex];
+      var hostOffset = (activeHostIndex + attemptIndex) % HOST_POOL.length;
+      attemptIndex++;
+
+      var headers = buildSignedHeaders(method, targetUrl, body, customHeaders, includeAuth);
+      var opts = { method: method, headers: headers };
+      if (body !== null && body !== undefined) opts.body = body;
+
+      return fetchWithTimeout(targetUrl, opts, REQUEST_TIMEOUT_MS).then(function (res) {
+        absorbXUserHeader(res);
+        var status = res.status;
+        if (RETRY_STATUSES[status]) {
+          if (status === 401 || status === 403) {
+            return tryNext().then(function (nextRes) {
+              if (!nextRes.ok) nextRes.authError = true;
+              return nextRes;
+            });
+          }
+          return tryNext();
+        }
+        if (status === 401) {
+          return { ok: false, status: 401, data: null, authError: true };
+        }
+        if (!res.ok) {
+          return { ok: false, status: status, data: null, authError: false };
+        }
+        return res.text().then(function (text) {
+          var parsedJson = null;
+          try {
+            parsedJson = JSON.parse(text);
+          } catch (e) {
+            parsedJson = text;
+          }
+          if (targets.length > 1) activeHostIndex = hostOffset;
+          if (parsedJson && typeof parsedJson.code === 'number' && parsedJson.code !== 0) {
+            var msg = String(parsedJson.message || '');
+            var isAuthMsg = /token|auth|login/i.test(msg);
+            if (isAuthMsg) return { ok: false, status: status, data: parsedJson, authError: true };
+            return tryNext();
+          }
+          return { ok: true, status: status, data: parsedJson, authError: false };
+        });
+      }).catch(function () {
+        return tryNext();
+      });
+    }
+
+    return tryNext();
+  }
+
+  function ensureSession(forceRefresh) {
+    if (!forceRefresh && isTokenValid(bearerToken) && bearerToken) {
+      return Promise.resolve(bearerToken);
+    }
+    if (forceRefresh) {
+      bearerToken = '';
+    }
+    if (bootstrapPromise) return bootstrapPromise;
+
+    bootstrapPromise = sendRawSignedRequest('POST', '/wefeed-mobile-bff/user-api/visitor-login', '{}', null, false)
+      .then(function (res) {
+        if (res.ok && res.data && res.data.data && res.data.data.token) {
+          bearerToken = res.data.data.token;
+          return bearerToken;
+        }
+        if (bearerToken) return bearerToken;
+        return sendRawSignedRequest('GET', '/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', null, null, false)
+          .then(function () {
+            if (bearerToken) return bearerToken;
+            return sendRawSignedRequest('GET', BOOTSTRAP_FALLBACK_URL, null, null, false)
+              .then(function () { return bearerToken; });
+          });
+      })
+      .catch(function () {
+        return bearerToken;
+      })
+      .then(function (tok) {
+        bootstrapPromise = null;
+        return tok;
+      }, function () {
+        bootstrapPromise = null;
+        return bearerToken;
+      });
+
+    return bootstrapPromise;
+  }
+
+  function movieBoxRequest(method, pathOrUrl, body, customHeaders) {
+    return ensureSession(false).then(function () {
+      return sendRawSignedRequest(method, pathOrUrl, body, customHeaders, true);
+    }).then(function (res) {
+      if (!res.ok && res.authError) {
+        return ensureSession(true).then(function () {
+          return sendRawSignedRequest(method, pathOrUrl, body, customHeaders, true);
+        });
+      }
+      return res;
+    }).then(function (res) {
+      return res && res.ok ? res.data : null;
+    });
+  }
+
+  /* =========================================================================
+     TMDB & IMDb Metadata Resolution
+     ========================================================================= */
+
+  function fetchJsonSafe(url) {
+    return fetchWithTimeout(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+        'Accept': 'application/json'
+      }
+    }, 6000).then(function (res) {
+      if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+      return res.json();
+    });
+  }
+
+  function resolveImdbToTmdb(imdbId, mediaType) {
+    var isTv = /^(tv|series|show|anime|tvshow|tv_show)$/i.test(String(mediaType || ''));
+    var idx = 0;
+
+    function tryNextKey() {
+      if (idx >= TMDB_KEYS.length) return Promise.resolve(null);
+      var key = TMDB_KEYS[idx++];
+      var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(imdbId) +
+        '?api_key=' + encodeURIComponent(key) + '&external_source=imdb_id';
+      return fetchJsonSafe(url).then(function (data) {
+        var rows = isTv ? (data && data.tv_results) : (data && data.movie_results);
+        if (rows && rows[0] && rows[0].id) return String(rows[0].id);
+        var altRows = isTv ? (data && data.movie_results) : (data && data.tv_results);
+        if (altRows && altRows[0] && altRows[0].id) return String(altRows[0].id);
+        return null;
+      }).catch(function () {
+        return tryNextKey();
+      });
+    }
+
+    return tryNextKey();
+  }
+
+  function parseTmdbPayload(data, mediaType) {
+    var isTv = mediaType !== 'movie';
+    var title = isTv ? (data.name || data.original_name || data.title) : (data.title || data.original_title || data.name);
+    var originalTitle = isTv ? (data.original_name || data.name) : (data.original_title || data.title);
+    var relDate = data.release_date || data.first_air_date || '';
+    var year = relDate ? relDate.substring(0, 4) : '';
+    var origLang = data.original_language || '';
+    var isAnime = mediaType === 'anime' || origLang === 'ja';
+    if (!isAnime && Array.isArray(data.genres)) {
+      isAnime = data.genres.some(function (g) {
+        return g && (g.id === 16 || (g.name && g.name.toLowerCase() === 'animation'));
+      });
+    }
+    return {
+      title: title || '',
+      originalTitle: originalTitle || '',
+      year: year,
+      originalLanguage: origLang,
+      isAnime: isAnime
+    };
+  }
+
+  function fetchTmdbDetails(id, mediaType, extraArgs) {
+    var extra = extraArgs || {};
+    var idStr = String(id || '').trim();
+    if (!idStr) return Promise.resolve(null);
+
+    if (extra.title || extra.name) {
+      var yearFromExtra = extra.year || (extra.releaseDate ? String(extra.releaseDate).substring(0, 4) : '');
+      if (yearFromExtra) {
+        var origLang = extra.originalLanguage || extra.original_language || '';
+        return Promise.resolve({
+          title: extra.title || extra.name,
+          originalTitle: extra.originalTitle || extra.original_title || extra.title || extra.name,
+          year: String(yearFromExtra),
+          originalLanguage: origLang,
+          isAnime: Boolean(extra.isAnime || mediaType === 'anime' || origLang === 'ja')
+        });
+      }
+    }
+
+    var isImdb = /^tt\d+$/i.test(idStr);
+    var tmdbIdPromise = isImdb ? resolveImdbToTmdb(idStr, mediaType) : Promise.resolve(idStr);
+
+    return tmdbIdPromise.then(function (resolvedId) {
+      var tType = mediaType === 'movie' ? 'movie' : 'tv';
+      if (!resolvedId) {
+        if (!isImdb) return null;
+        var cUrl = 'https://v3-cinemeta.strem.io/meta/' + (tType === 'tv' ? 'series' : 'movie') + '/' + encodeURIComponent(idStr) + '.json';
+        return fetchJsonSafe(cUrl).then(function (c) {
+          if (!c || !c.meta || !c.meta.name) return null;
+          var genres = Array.isArray(c.meta.genres) ? c.meta.genres : [];
+          return {
+            title: c.meta.name,
+            originalTitle: c.meta.name,
+            year: c.meta.year ? String(c.meta.year).substring(0, 4) : '',
+            originalLanguage: '',
+            isAnime: mediaType === 'anime' || genres.indexOf('Animation') >= 0
+          };
+        }).catch(function () { return null; });
+      }
+
+      var idx = 0;
+      function tryTmdbKey() {
+        if (idx >= TMDB_KEYS.length) {
+          return fetchJsonSafe(TMDB_MIRROR_URL + '/' + tType + '/' + encodeURIComponent(resolvedId) + '?language=en-US')
+            .then(function (data) { return parseTmdbPayload(data, mediaType); })
+            .catch(function () { return null; });
+        }
+        var key = TMDB_KEYS[idx++];
+        var url = TMDB_BASE_URL + '/' + tType + '/' + encodeURIComponent(resolvedId) + '?api_key=' + encodeURIComponent(key);
+        return fetchJsonSafe(url)
+          .then(function (data) { return parseTmdbPayload(data, mediaType); })
+          .catch(function () { return tryTmdbKey(); });
+      }
+
+      return tryTmdbKey();
+    });
+  }
+
+  /* =========================================================================
+     Search & Candidate Scoring (Movies, Series, Anime vs Live Action)
+     ========================================================================= */
+
+  function normalizeTitle(s) {
+    if (!s) return '';
+    return String(s)
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\bS\d+(?:-S\d+)?\b/gi, ' ')
+      .replace(/\b(dub|dubbed|sub|subbed|hd|4k|hindi|tamil|telugu|malayalam|kannada|english|dual audio|netflix)\b/gi, ' ')
+      .toLowerCase()
+      .replace(/:/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function searchMovieBox(query) {
+    var payload = JSON.stringify({ keyword: query, page: 1, perPage: 20, subjectType: 0 });
+    return movieBoxRequest('POST', '/wefeed-mobile-bff/subject-api/search', payload)
+      .then(function (res) {
+        var items = res && res.data && (res.data.items || res.data.list);
+        if (Array.isArray(items) && items.length > 0) return items;
+        var payloadV2 = JSON.stringify({ page: 1, perPage: 20, keyword: query, restrictKid: 0 });
+        return movieBoxRequest('POST', '/wefeed-mobile-bff/subject-api/search/v2', payloadV2)
+          .then(function (resV2) {
+            var groups = resV2 && resV2.data && resV2.data.results;
+            if (!Array.isArray(groups)) return [];
+            var all = [];
+            groups.forEach(function (g) {
+              if (g && Array.isArray(g.subjects)) all = all.concat(g.subjects);
+            });
+            return all;
+          });
+      });
+  }
+
+  function findBestMatch(subjects, details, mediaType) {
+    if (!Array.isArray(subjects) || subjects.length === 0) return null;
+    var normTarget = normalizeTitle(details.title);
+    var normOrig = details.originalTitle ? normalizeTitle(details.originalTitle) : '';
+    var targetType = mediaType === 'movie' ? 1 : 2;
+    var targetYear = details.year ? parseInt(details.year, 10) : 0;
+
+    var bestMatch = null;
+    var bestScore = 0;
+
+    for (var i = 0; i < subjects.length; i++) {
+      var s = subjects[i];
+      if (!s || s.subjectType !== targetType) continue;
+
+      var rawTitle = String(s.title || '');
+      var normCand = normalizeTitle(rawTitle);
+      if (!normCand) continue;
+
+      var score = 0;
+      if (normCand === normTarget || (normOrig && normCand === normOrig)) {
+        score += 60;
+      } else if (
+        normCand.indexOf(normTarget) !== -1 ||
+        normTarget.indexOf(normCand) !== -1 ||
+        (normOrig && (normCand.indexOf(normOrig) !== -1 || normOrig.indexOf(normCand) !== -1))
+      ) {
+        score += 25;
+      } else {
+        continue;
+      }
+
+      var candYearStr = s.year || (s.releaseDate ? String(s.releaseDate).substring(0, 4) : '');
+      var candYear = candYearStr ? parseInt(candYearStr, 10) : 0;
+      if (targetYear && candYear) {
+        var diff = Math.abs(targetYear - candYear);
+        if (diff === 0) score += 40;
+        else if (diff === 1) score += 25;
+        else if (diff >= 3) score -= 50;
+      }
+
+      var genreStr = String(s.genre || '').toLowerCase();
+      var titleLower = rawTitle.toLowerCase();
+      var isCandAnime = genreStr.indexOf('anime') !== -1 || genreStr.indexOf('animation') !== -1;
+      var isCandNetflixLive = titleLower.indexOf('[netflix]') !== -1 || titleLower.indexOf('live action') !== -1 || titleLower.indexOf('live-action') !== -1;
+
+      if (details.isAnime) {
+        if (isCandAnime) score += 50;
+        if (isCandNetflixLive) score -= 60;
+      } else {
+        if (isCandAnime) score -= 60;
+        if (isCandNetflixLive) score += 20;
+      }
+
+      if (s.hasResource === false) score -= 25;
+      else if (s.hasResource === true) score += 15;
+
+      // Slightly prefer un-tagged base entry when available (it lists all dubs via subject-api/get)
+      if (!/\[[^\]]+\]/.test(rawTitle)) score += 3;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = s;
+      }
+    }
+
+    return bestScore >= 45 ? bestMatch : null;
+  }
+
+  /* =========================================================================
+     Stream Helpers, Placeholder Filtering & Formatters
+     ========================================================================= */
+
+  function isPlaceholderStream(url) {
+    if (!url || typeof url !== 'string') return true;
+    var lower = url.toLowerCase();
+    if (lower.indexOf('macdn.aoneroom.com') !== -1 && lower.indexOf('/other/') !== -1) return true;
+    if (lower.indexOf('b164fbfb4347792950bdfbfb563d39d9') !== -1) return true;
+    if (lower.indexOf('1c7de0bd3393702d9191801f15f88f8d') !== -1) return true;
+    if (lower.indexOf('9a0461bc39da389663bf3dbb17091d3f') !== -1) return true;
+    return /\/notice\.mp4(?:$|[?#])/i.test(lower);
+  }
+
+  function isPreviewStream(url) {
+    return /\/preview\//i.test(String(url || ''));
+  }
+
+  function isDummySubtitle(cap) {
+    if (!cap || !cap.url) return true;
+    var url = String(cap.url).toLowerCase();
+    if (url.indexOf('aa348f2541d13ffe') !== -1) return true;
+    var size = parseInt(cap.size || '0', 10) || 0;
+    if (size > 0 && size <= 50) return true;
+    var lanName = String(cap.lanName || '').trim().toLowerCase();
+    if (lanName === 'in' && (size === 0 || size <= 100)) return true;
+    return false;
+  }
+
+  function parseQualityNumber(value) {
+    var m = String(value || '').match(/(\d{3,4})/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function normalizeQualityLabel(num) {
+    if (!num) return 'Auto';
+    if (num >= 2160) return '4K';
+    return num + 'p';
+  }
+
+  function formatBytes(bytesVal) {
+    var bytes = Number(bytesVal);
+    if (!isFinite(bytes) || bytes <= 0) return '';
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' GB';
+    if (bytes >= 1048576) return Math.round(bytes / 1048576) + ' MB';
+    return Math.round(bytes / 1024) + ' KB';
+  }
+
+  function getFormatType(url, declared) {
+    if (declared) {
+      var d = String(declared).toUpperCase();
+      if (d === 'DASH' || d === 'HLS' || d === 'MP4' || d === 'MKV') return d;
+    }
+    var u = String(url || '').toLowerCase();
+    if (u.indexOf('.mpd') !== -1) return 'DASH';
+    if (u.indexOf('.m3u8') !== -1) return 'HLS';
+    if (u.indexOf('.mkv') !== -1) return 'MKV';
+    if (u.indexOf('.mp4') !== -1) return 'MP4';
+    return 'MP4';
+  }
+
+  var LANG_MAP = {
+    ar: 'Arabic',
+    bn: 'Bengali',
+    de: 'German',
+    en: 'English',
+    es: 'Spanish',
+    esla: 'Spanish (LatAm)',
+    fr: 'French',
+    hi: 'Hindi',
+    id: 'Indonesian',
+    it: 'Italian',
+    ja: 'Japanese',
+    kn: 'Kannada',
+    ko: 'Korean',
+    ml: 'Malayalam',
+    mr: 'Marathi',
+    pt: 'Portuguese',
+    ptbr: 'Portuguese (BR)',
+    ru: 'Russian',
+    ta: 'Tamil',
+    te: 'Telugu',
+    th: 'Thai',
+    tr: 'Turkish',
+    ur: 'Urdu',
+    vi: 'Vietnamese',
+    zh: 'Chinese'
+  };
+
+  function resolveAudioMeta(rawLang, lanCode, isSubOnly) {
+    var code = String(lanCode || '').toLowerCase().trim();
+    var cleaned = String(rawLang || '')
+      .replace(/\b(dub|dubbed|audio|channel)\b/gi, ' ')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    var label = '';
+    if (code && LANG_MAP[code]) {
+      label = LANG_MAP[code];
+    } else {
+      var tokenMatch = cleaned.match(/^([a-z]{2,4})(?:\s|$)/i);
+      var key = tokenMatch ? tokenMatch[1].toLowerCase() : '';
+      if (key && LANG_MAP[key]) {
+        label = LANG_MAP[key];
+        code = key;
+      } else if (cleaned && cleaned.toLowerCase() !== 'original') {
+        label = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+      } else {
+        label = 'Original';
+        if (!code) code = 'en';
+      }
+    }
+
+    if (isSubOnly && label.toLowerCase().indexOf('sub') === -1) {
+      label += ' Sub';
+    }
+    return {
+      label: label,
+      code: code === 'esla' ? 'es' : (code || 'en')
+    };
+  }
+
+  function extractPolicyResource(signCookie) {
+    if (!signCookie || typeof signCookie !== 'string') return null;
+    var edgeMatch = signCookie.match(/Edge-Cache-Cookie=urlprefix=([^:;\s]+)/);
+    if (edgeMatch) {
+      try {
+        var decoded = bytesToUtf8(base64DecodeBytes(edgeMatch[1])).replace(/\/+$/, '');
+        if (decoded && /^https?:\/\//i.test(decoded)) return decoded + '/index.mpd';
+      } catch (e) {}
+    }
+    var cfMatch = signCookie.match(/CloudFront-Policy=([^;]+)/);
+    if (cfMatch) {
+      try {
+        var raw = cfMatch[1].replace(/~/g, '/').replace(/_/g, '=').replace(/-/g, '+');
+        var root = JSON.parse(bytesToUtf8(base64DecodeBytes(raw)));
+        var res = root && root.Statement && root.Statement[0] && root.Statement[0].Resource;
+        if (res && typeof res === 'string') {
+          var trimmed = res.replace(/[*/]+$/, '');
+          return /\.mpd$/i.test(trimmed) ? trimmed : trimmed + '/index.mpd';
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function buildMediaHeaders(url, signCookie, signHeaderKey) {
+    var id = getSessionIdentity();
+    var isAdaptive = /\.(mpd|m3u8)(?:$|[?#])/i.test(String(url || ''));
+    var headers = {
+      'User-Agent': isAdaptive
+        ? 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36'
+        : id.userAgent,
+      'Accept': '*/*'
+    };
+    if (isAdaptive) {
+      headers.Referer = DASH_STREAM_REFERER;
+    }
+    if (signCookie) {
+      headers[signHeaderKey || 'Cookie'] = signCookie;
+    }
+    return headers;
+  }
+
+  /* =========================================================================
+     Subtitles & Multi-Endpoint Stream Extraction
+     ========================================================================= */
+
+  function fetchDubSubtitles(subjectId, captionResourceId, episode, langLabel) {
+    var epNum = episode || 0;
+    var tasks = [];
+
+    if (captionResourceId) {
+      tasks.push(
+        movieBoxRequest(
+          'GET',
+          '/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=' + encodeURIComponent(subjectId) +
+            '&streamId=' + encodeURIComponent(captionResourceId)
+        ).catch(function () { return null; })
+      );
+      tasks.push(
+        movieBoxRequest(
+          'GET',
+          '/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=' + encodeURIComponent(subjectId) +
+            '&resourceId=' + encodeURIComponent(captionResourceId) + '&episode=' + encodeURIComponent(epNum)
+        ).catch(function () { return null; })
+      );
+    }
+
+    if (tasks.length === 0) return Promise.resolve([]);
+
+    return Promise.all(tasks).then(function (results) {
+      var seen = {};
+      var subs = [];
+      results.forEach(function (res) {
+        var data = res && res.data;
+        var list = Array.isArray(data) ? data : (data && (data.extCaptions || data.captions)) || [];
+        list.forEach(function (cap) {
+          if (isDummySubtitle(cap)) return;
+          if (seen[cap.url]) return;
+          seen[cap.url] = true;
+          var langName = cap.lanName || LANG_MAP[cap.lan] || cap.language || 'English';
+          subs.push({
+            url: cap.url,
+            language: cap.lan || cap.language || langName,
+            name: langName + (langLabel ? ' (' + langLabel + ')' : ''),
+            headers: { Referer: HOST_POOL[0] + '/' }
+          });
+        });
+      });
+      return subs;
+    });
+  }
+
+  function recoverResourceUrl(subjectId, item) {
+    if (item.resourceLink && !isPlaceholderStream(item.resourceLink)) {
+      return Promise.resolve(item);
+    }
+    if (!item.resourceId) return Promise.resolve(null);
+
+    var rpPath = '/wefeed-mobile-bff/subject-api/resource-position/v2?subjectId=' + encodeURIComponent(subjectId) +
+      '&resourceId=' + encodeURIComponent(item.resourceId) +
+      '&failUrl=' + encodeURIComponent(item.resourceLink || '') +
+      '&failCode=404&resourceNum=0&isVip=true';
+
+    return movieBoxRequest('GET', rpPath).then(function (rpRes) {
+      var rpData = rpRes && rpRes.data;
+      if (!rpData) return null;
+
+      if (Array.isArray(rpData.list)) {
+        var directMatch = rpData.list.find(function (cand) {
+          return cand && String(cand.resourceId) === String(item.resourceId) &&
+            cand.resourceLink && !isPlaceholderStream(cand.resourceLink);
+        });
+        if (directMatch) return directMatch;
+      }
+
+      var pos = parseInt(rpData.position || '0', 10);
+      if (!pos || pos <= 0) return null;
+
+      var page = Math.max(1, Math.ceil(pos / 10));
+      var resFilter = item.resolution ? '&resolution=' + encodeURIComponent(item.resolution) : '';
+      var r1Path = '/wefeed-mobile-bff/subject-api/resource?subjectId=' + encodeURIComponent(subjectId) +
+        '&page=' + page + '&perPage=10' + resFilter;
+
+      return movieBoxRequest('GET', r1Path).then(function (r1Res) {
+        var list = r1Res && r1Res.data && r1Res.data.list;
+        if (!Array.isArray(list)) return null;
+        var found = list.find(function (cand) {
+          return cand && String(cand.resourceId) === String(item.resourceId) &&
+            cand.resourceLink && !isPlaceholderStream(cand.resourceLink);
+        });
+        if (found) return found;
+        return list.find(function (cand) {
+          return cand && Number(cand.se || 0) === Number(item.se || 0) &&
+            Number(cand.ep || 0) === Number(item.ep || 0) &&
+            cand.resourceLink && !isPlaceholderStream(cand.resourceLink);
+        }) || null;
+      });
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function fetchResourcesForSubject(subjectId, season, episode) {
+    var isMovie = season === 0 && episode === 0;
+    if (isMovie) {
+      return movieBoxRequest(
+        'GET',
+        '/wefeed-mobile-bff/subject-api/resource?subjectId=' + encodeURIComponent(subjectId) + '&page=1&perPage=10'
+      ).then(function (res) {
+        var list = res && res.data && res.data.list;
+        if (Array.isArray(list) && list.length > 0) return list;
+        var r2Path = '/wefeed-mobile-bff/subject-api/resource/v2?subjectId=' + encodeURIComponent(subjectId) +
+          '&page=1&perPage=20&all=0&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=0&epFrom=0&epTo=0&isVip=true';
+        return movieBoxRequest('GET', r2Path).then(function (r2Res) {
+          return (r2Res && r2Res.data && r2Res.data.list) || [];
+        });
+      });
+    }
+
+    // For TV/Anime, query resource/v2 across resolution=0 + HD/4K tiers in parallel,
+    // and recover any VIP-blanked links via resource-position/v2 -> resource v1 page lookup.
+    var targetResolutions = [0, 2160, 1080, 720];
+    return Promise.all(
+      targetResolutions.map(function (resVal) {
+        var path = '/wefeed-mobile-bff/subject-api/resource/v2?subjectId=' + encodeURIComponent(subjectId) +
+          '&page=1&perPage=20&all=0&startPosition=1&endPosition=1&pagerMode=2&resolution=' + resVal +
+          '&se=' + encodeURIComponent(season) + '&epFrom=' + encodeURIComponent(episode) +
+          '&epTo=' + encodeURIComponent(episode) + '&isVip=true';
+        return movieBoxRequest('GET', path).catch(function () { return null; });
+      })
+    ).then(function (responses) {
+      var byId = {};
+      var candidates = [];
+
+      responses.forEach(function (r) {
+        var list = r && r.data && r.data.list;
+        if (!Array.isArray(list)) return;
+        list.forEach(function (item) {
+          if (!item) return;
+          if (Number(item.se || 0) !== Number(season) || Number(item.ep || 0) !== Number(episode)) return;
+          var key = String(item.resourceId || item.resourceLink || (item.resolution + ':' + item.size));
+          if (!byId[key]) {
+            byId[key] = item;
+            candidates.push(item);
+          } else if ((!byId[key].resourceLink || isPlaceholderStream(byId[key].resourceLink)) &&
+            item.resourceLink && !isPlaceholderStream(item.resourceLink)) {
+            byId[key] = item;
+          }
+        });
+      });
+
+      return Promise.all(
+        candidates.map(function (item) {
+          var key = String(item.resourceId || item.resourceLink || (item.resolution + ':' + item.size));
+          return recoverResourceUrl(subjectId, byId[key]);
+        })
+      ).then(function (resolved) {
+        return resolved.filter(Boolean);
+      });
+    });
+  }
+
+  function extractDubStreams(dubItem, season, episode, details, primarySubjectData) {
+    var sid = dubItem.id;
+    var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
+      '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
+
+    return Promise.all([
+      movieBoxRequest('GET', playPath).catch(function () { return null; }),
+      fetchResourcesForSubject(sid, season, episode).catch(function () { return []; })
+    ]).then(function (pair) {
+      var playRes = pair[0];
+      var resourceItems = pair[1];
+      var playData = playRes && playRes.data;
+      var playStreams = (playData && Array.isArray(playData.streams)) ? playData.streams : [];
+
+      var rawEntries = [];
+      var captionResourceId = null;
+
+      // 1. Resource items (usually direct full MP4s in 480p/720p/1080p/2160p)
+      resourceItems.forEach(function (item) {
+        var link = item.resourceLink || item.downloadUrl || item.url;
+        if (!link || isPlaceholderStream(link)) return;
+        if (!captionResourceId && item.resourceId) captionResourceId = String(item.resourceId);
+        rawEntries.push({
+          id: item.resourceId ? String(item.resourceId) : null,
+          url: link,
+          format: getFormatType(link, item.format),
+          resNum: parseQualityNumber(item.resolution),
+          sizeBytes: Number(item.size || 0),
+          signCookie: null,
+          signHeaderKey: 'Cookie',
+          isPreview: isPreviewStream(link),
+          inlineCaptions: Array.isArray(item.extCaptions) ? item.extCaptions : []
+        });
+      });
+
+      // 2. play-info/v2 streams (MP4 or DASH with Edge-Cache/CloudFront policy)
+      playStreams.forEach(function (st) {
+        if (!st) return;
+        if (!captionResourceId && st.id) captionResourceId = String(st.id);
+        var rawUrl = st.url || st.playUrl || st.resourceLink || '';
+        var signCookie = st.signCookie || null;
+        var finalUrl = rawUrl;
+        if (!finalUrl || isPlaceholderStream(finalUrl)) {
+          finalUrl = extractPolicyResource(signCookie);
+        }
+        if (!finalUrl || isPlaceholderStream(finalUrl)) return;
+
+        var formatType = getFormatType(finalUrl, st.format);
+        var resStr = String(st.resolutions || st.resolution || '');
+        var resNums = resStr.split(',').map(parseQualityNumber).filter(function (n) { return n > 0; });
+        var topRes = resNums.length ? Math.max.apply(null, resNums) : 0;
+
+        rawEntries.push({
+          id: st.id ? String(st.id) : null,
+          url: finalUrl,
+          format: formatType,
+          resNum: topRes,
+          sizeBytes: Number(st.size || 0),
+          signCookie: signCookie,
+          signHeaderKey: st.signHeaderKey || st.sign_header_key || 'Cookie',
+          isPreview: isPreviewStream(finalUrl),
+          inlineCaptions: []
+        });
+      });
+
+      // 3. Fallback to resourceDetectors on primary subject
+      if (rawEntries.length === 0 && primarySubjectData && String(sid) === String(primarySubjectData.subjectId)) {
+        var detectors = primarySubjectData.resourceDetectors;
+        if (Array.isArray(detectors)) {
+          detectors.forEach(function (det) {
+            if (!det || !Array.isArray(det.resolutionList)) return;
+            det.resolutionList.forEach(function (video) {
+              var link = video.resourceLink || video.downloadUrl;
+              if (!link || isPlaceholderStream(link)) return;
+              if ((season > 0 || episode > 0) && (Number(video.se || 0) !== season || Number(video.ep || 0) !== episode)) return;
+              if (!captionResourceId && video.resourceId) captionResourceId = String(video.resourceId);
+              rawEntries.push({
+                id: video.resourceId ? String(video.resourceId) : null,
+                url: link,
+                format: getFormatType(link),
+                resNum: parseQualityNumber(video.resolution),
+                sizeBytes: Number(video.size || 0),
+                signCookie: null,
+                signHeaderKey: 'Cookie',
+                isPreview: isPreviewStream(link),
+                inlineCaptions: Array.isArray(video.extCaptions) ? video.extCaptions : []
+              });
+            });
+          });
+        }
+      }
+
+      if (rawEntries.length === 0) return [];
+
+      // Drop short preview streams if any full stream exists
+      var fullEntries = rawEntries.filter(function (entry) { return !entry.isPreview; });
+      var chosenEntries = fullEntries.length > 0 ? fullEntries : rawEntries;
+
+      var audioMeta = resolveAudioMeta(dubItem.lang, dubItem.lanCode, dubItem.isSubOnly);
+      var epTag = season > 0 ? ('S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0')) : '';
+      var titleSuffix = epTag ? ' ' + epTag : (details.year ? ' (' + details.year + ')' : '');
+
+      return fetchDubSubtitles(sid, captionResourceId, episode, audioMeta.label).then(function (fetchedSubs) {
+        var inlineSeen = {};
+        var mergedSubs = fetchedSubs.slice();
+        fetchedSubs.forEach(function (s) { inlineSeen[s.url] = true; });
+        chosenEntries.forEach(function (entry) {
+          entry.inlineCaptions.forEach(function (cap) {
+            if (isDummySubtitle(cap) || inlineSeen[cap.url]) return;
+            inlineSeen[cap.url] = true;
+            var langName = cap.lanName || LANG_MAP[cap.lan] || cap.language || 'English';
+            mergedSubs.push({
+              url: cap.url,
+              language: cap.lan || cap.language || langName,
+              name: langName + ' (' + audioMeta.label + ')',
+              headers: { Referer: HOST_POOL[0] + '/' }
+            });
+          });
+        });
+
+        var seenUrls = {};
+        var formatted = [];
+        chosenEntries.forEach(function (entry) {
+          var dedupKey = entry.url.split('?')[0];
+          if (seenUrls[dedupKey]) return;
+          seenUrls[dedupKey] = true;
+
+          var quality = normalizeQualityLabel(entry.resNum);
+          var badge = quality === '4K' ? '4K UHD' : (quality === '1080p' ? '1080p FHD' : (quality === '720p' ? '720p HD' : quality));
+          var sizeStr = formatBytes(entry.sizeBytes);
+          var sizeDisplay = sizeStr || entry.format;
+
+          formatted.push({
+            name: 'MovieBox | ' + audioMeta.label + ' • ' + badge + (sizeStr ? ' (' + sizeStr + ')' : '') + (entry.isPreview ? ' [Preview]' : ''),
+            title: details.title + titleSuffix + ' [' + audioMeta.label + '] - MovieBox [' + quality + ' | ' + entry.format + ']',
+            url: entry.url,
+            quality: quality,
+            size: sizeDisplay,
+            type: entry.format === 'DASH' ? 'mpd' : (entry.format === 'HLS' ? 'm3u8' : 'mp4'),
+            format: entry.format.toLowerCase(),
+            provider: 'moviebox',
+            language: audioMeta.code,
+            headers: buildMediaHeaders(entry.url, entry.signCookie, entry.signHeaderKey),
+            subtitles: mergedSubs,
+            _resNum: entry.resNum,
+            _sizeBytes: entry.sizeBytes,
+            _isDirect: entry.format !== 'DASH',
+            _isPreview: entry.isPreview
+          });
+        });
+
+        return formatted;
+      });
+    });
+  }
+
+  function prioritizeDubs(dubsList, primarySubjectId, primaryLang, isAnime) {
+    var list = [];
+    var seen = {};
+
+    function pushDub(id, lang, lanCode, isSubOnly) {
+      var sid = String(id || '');
+      if (!sid || seen[sid]) return;
+      seen[sid] = true;
+      list.push({ id: sid, lang: lang || 'Original', lanCode: lanCode || '', isSubOnly: Boolean(isSubOnly) });
+    }
+
+    if (Array.isArray(dubsList)) {
+      dubsList.forEach(function (d) {
+        if (!d || !d.subjectId) return;
+        pushDub(d.subjectId, d.lanName, d.lanCode, d.type === 1);
+      });
+    }
+    if (!seen[String(primarySubjectId)]) {
+      pushDub(primarySubjectId, primaryLang || 'Original', '', false);
+    }
+
+    function dubPriority(item) {
+      var l = (item.lang + ' ' + item.lanCode).toLowerCase();
+      if (isAnime && (item.lanCode === 'ja' || l.indexOf('original') !== -1 || l.indexOf('japanese') !== -1)) return 100;
+      if (item.lanCode === 'en' || l.indexOf('english') !== -1) return 90;
+      if (l.indexOf('original') !== -1) return 85;
+      if (item.lanCode === 'hi' || l.indexOf('hindi') !== -1) return 80;
+      if (item.lanCode === 'ta' || l.indexOf('tamil') !== -1) return 60;
+      if (item.lanCode === 'te' || l.indexOf('telugu') !== -1) return 55;
+      if (item.lanCode === 'ml' || l.indexOf('malayalam') !== -1) return 50;
+      if (item.lanCode === 'kn' || l.indexOf('kannada') !== -1) return 45;
+      return 20;
+    }
+
+    list.sort(function (a, b) {
+      return dubPriority(b) - dubPriority(a);
+    });
+    return list.slice(0, 8);
+  }
+
+  function getStreamLinks(subjectId, season, episode, details) {
+    return movieBoxRequest('GET', '/wefeed-mobile-bff/subject-api/get?subjectId=' + encodeURIComponent(subjectId))
+      .then(function (detailRes) {
+        var subjectData = detailRes && detailRes.data;
+        if (!subjectData) return [];
+
+        var dubs = prioritizeDubs(subjectData.dubs, subjectId, subjectData.language, details.isAnime);
+        var allStreams = [];
+        var batchSize = 4;
+        var index = 0;
+
+        function runBatch() {
+          if (index >= dubs.length) return Promise.resolve();
+          var slice = dubs.slice(index, index + batchSize);
+          index += batchSize;
+          return Promise.all(
+            slice.map(function (dubItem) {
+              return extractDubStreams(dubItem, season, episode, details, subjectData)
+                .catch(function () { return []; });
+            })
+          ).then(function (groups) {
+            groups.forEach(function (g) {
+              if (Array.isArray(g)) allStreams = allStreams.concat(g);
+            });
+            return runBatch();
+          });
+        }
+
+        return runBatch().then(function () {
+          // If any non-preview stream exists across dubs, drop preview-only streams
+          var nonPreview = allStreams.filter(function (s) { return !s._isPreview; });
+          var finalStreams = nonPreview.length > 0 ? nonPreview : allStreams;
+
+          // If some dubs lacked subtitles, share any discovered subtitle list as fallback
+          var fallbackSubs = [];
+          for (var i = 0; i < finalStreams.length; i++) {
+            if (finalStreams[i].subtitles && finalStreams[i].subtitles.length > 0) {
+              fallbackSubs = finalStreams[i].subtitles;
+              break;
+            }
+          }
+          finalStreams.forEach(function (s) {
+            if ((!s.subtitles || s.subtitles.length === 0) && fallbackSubs.length > 0) {
+              s.subtitles = fallbackSubs;
+            }
+          });
+
+          finalStreams.sort(function (a, b) {
+            if (a._isPreview !== b._isPreview) return a._isPreview ? 1 : -1;
+            if (a._resNum !== b._resNum) return b._resNum - a._resNum;
+            if (a._isDirect !== b._isDirect) return a._isDirect ? -1 : 1;
+            return (b._sizeBytes || 0) - (a._sizeBytes || 0);
+          });
+
+          return finalStreams.map(function (s) {
+            delete s._resNum;
+            delete s._sizeBytes;
+            delete s._isDirect;
+            delete s._isPreview;
+            return s;
+          });
+        });
+      });
+  }
+
+  /* =========================================================================
+     Main Entrypoint
+     ========================================================================= */
+
+  function getStreams(tmdbId, mediaType, seasonNum, episodeNum, extraArgs) {
+    var callArgs = (typeof globalThis !== 'undefined' && globalThis.__CALL_ARGS__) || {};
+    var mergedExtra = Object.assign({}, callArgs, extraArgs || {});
+    var type = mediaType || 'movie';
+    var isMovie = type === 'movie';
+    var season = isMovie ? 0 : (parseInt(seasonNum, 10) || 1);
+    var episode = isMovie ? 0 : (parseInt(episodeNum, 10) || 1);
+
+    console.log('[MovieBox] Querying streams for ' + type + ' ID: ' + tmdbId + (isMovie ? '' : ' (S:' + season + ' E:' + episode + ')'));
+
+    return fetchTmdbDetails(tmdbId, type, mergedExtra)
+      .then(function (details) {
+        if (!details || !details.title) return [];
+        return searchMovieBox(details.title).then(function (subjects) {
+          var bestMatch = findBestMatch(subjects, details, type);
+          if (!bestMatch && details.originalTitle && details.originalTitle !== details.title) {
+            return searchMovieBox(details.originalTitle).then(function (origSubjects) {
+              var origMatch = findBestMatch(origSubjects, details, type);
+              return { details: details, bestMatch: origMatch };
+            });
+          }
+          return { details: details, bestMatch: bestMatch };
+        });
+      })
+      .then(function (resolved) {
+        if (!resolved || !resolved.bestMatch) {
+          console.log('[MovieBox] No matching content found for TMDB: ' + tmdbId);
+          return [];
+        }
+        return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details);
+      })
+      .catch(function (err) {
+        console.error('[MovieBox] Unexpected error:', err && err.message ? err.message : err);
+        return [];
+      });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { getStreams: getStreams };
+  }
+  if (typeof globalThis !== 'undefined') {
+    globalThis.getStreams = getStreams;
+  }
+  if (typeof window !== 'undefined') {
+    window.getStreams = getStreams;
+  }
+})();

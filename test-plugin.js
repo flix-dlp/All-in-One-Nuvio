@@ -1,6 +1,6 @@
 /**
  * Test script for Nuvio & Euthopiar Provider Plugins
- * Verifies Castle VIP, NetMirror (Net77) & Bingr Multi-Source Scrapers
+ * Verifies Castle VIP, NetMirror (Net77), Bingr & MovieBox Scrapers
  */
 try {
   var dns = require('dns');
@@ -12,14 +12,15 @@ try {
 const castle = require('./providers/castle.js');
 const net77 = require('./providers/net77.js');
 const bingr = require('./providers/bingr.js');
+const moviebox = require('./providers/moviebox.js');
 
 async function testAll() {
   console.log('====================================================');
-  console.log('🚀 TESTING CASTLE VIP, NET77 & BINGR PLUGINS');
+  console.log('🚀 TESTING CASTLE VIP, NET77, BINGR & MOVIEBOX PLUGINS');
   console.log('====================================================\n');
 
   // 1. Castle VIP
-  console.log('🧪 [1/3] Testing Castle Provider (Interstellar - 157336):');
+  console.log('🧪 [1/4] Testing Castle Provider (Interstellar - 157336):');
   try {
     const castleStreams = await castle.getStreams('157336', 'movie');
     console.log(`✅ Castle returned ${castleStreams ? castleStreams.length : 0} streams:`);
@@ -31,7 +32,7 @@ async function testAll() {
   }
 
   // 2. NetMirror (Net77)
-  console.log('\n🧪 [2/3] Testing NetMirror Net77 Provider (Interstellar - 157336):');
+  console.log('\n🧪 [2/4] Testing NetMirror Net77 Provider (Interstellar - 157336):');
   try {
     const n77Streams = await net77.getStreams('157336', 'movie', 1, 1);
     console.log(`✅ Net77 returned ${n77Streams ? n77Streams.length : 0} streams:`);
@@ -43,7 +44,7 @@ async function testAll() {
   }
 
   // 3. Bingr Multi-Source
-  console.log('\n🧪 [3/3] Testing Bingr Provider (Interstellar - 157336):');
+  console.log('\n🧪 [3/4] Testing Bingr Provider (Interstellar - 157336):');
   try {
     const bStreams = await bingr.getStreams('157336', 'movie', 1, 1);
     console.log(`✅ Bingr returned ${bStreams ? bStreams.length : 0} streams:`);
@@ -54,7 +55,19 @@ async function testAll() {
     console.error('❌ Bingr error:', e.message);
   }
 
-  // 4. TV Series test (From S01E01)
+  // 4. MovieBox
+  console.log('\n🧪 [4/4] Testing MovieBox Provider (Interstellar - 157336):');
+  try {
+    const mbStreams = await moviebox.getStreams('157336', 'movie');
+    console.log(`✅ MovieBox returned ${mbStreams ? mbStreams.length : 0} streams:`);
+    if (mbStreams && mbStreams.length > 0) {
+      mbStreams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.quality}) - ${s.url.substring(0, 80)}`));
+    }
+  } catch (e) {
+    console.error('❌ MovieBox error:', e.message);
+  }
+
+  // 5. TV Series test (From S01E01)
   console.log('\n🧪 [TV Series Test] Testing From S01E01 (tt9813792 / 124364):');
   try {
     const cFrom = await castle.getStreams('124364', 'tv', 1, 1);
@@ -63,11 +76,13 @@ async function testAll() {
     console.log(`✅ Net77 returned ${nFrom ? nFrom.length : 0} streams for From S01E01`);
     const bFrom = await bingr.getStreams('124364', 'tv', 1, 1);
     console.log(`✅ Bingr returned ${bFrom ? bFrom.length : 0} streams for From S01E01`);
+    const mbFrom = await moviebox.getStreams('124364', 'tv', 1, 1);
+    console.log(`✅ MovieBox returned ${mbFrom ? mbFrom.length : 0} streams for From S01E01`);
   } catch (e) {
     console.error('❌ TV Series test error:', e.message);
   }
 
-  // 5. One Piece Anime vs Live-Action Verification
+  // 6. One Piece Anime vs Live-Action Verification
   console.log('\n🧪 [Anime vs Live Action Test] Testing One Piece Anime S01E01 (TMDB 37854):');
   try {
     const cAnime = await castle.getStreams('37854', 'tv', 1, 1);
@@ -79,6 +94,11 @@ async function testAll() {
     console.log(`✅ Bingr Anime returned ${bAnime ? bAnime.length : 0} streams`);
     if (bAnime && bAnime.length > 0) {
       console.log(`   Sample: ${bAnime[0].name} (${bAnime[0].quality}) - ${bAnime[0].url.substring(0, 80)}`);
+    }
+    const mbAnime = await moviebox.getStreams('37854', 'tv', 1, 1);
+    console.log(`✅ MovieBox Anime returned ${mbAnime ? mbAnime.length : 0} streams`);
+    if (mbAnime && mbAnime.length > 0) {
+      console.log(`   Sample: ${mbAnime[0].name} (${mbAnime[0].quality}) - ${mbAnime[0].url.substring(0, 80)}`);
     }
   } catch (e) {
     console.error('❌ Anime test error:', e.message);
@@ -95,6 +115,11 @@ async function testAll() {
     console.log(`✅ Net77 Live Action returned ${nLive ? nLive.length : 0} streams`);
     if (nLive && nLive.length > 0) {
       console.log(`   Sample: ${nLive[0].name} (${nLive[0].quality}) - ${nLive[0].url.substring(0, 80)}`);
+    }
+    const mbLive = await moviebox.getStreams('111110', 'tv', 1, 1);
+    console.log(`✅ MovieBox Live Action returned ${mbLive ? mbLive.length : 0} streams`);
+    if (mbLive && mbLive.length > 0) {
+      console.log(`   Sample: ${mbLive[0].name} (${mbLive[0].quality}) - ${mbLive[0].url.substring(0, 80)}`);
     }
   } catch (e) {
     console.error('❌ Live Action test error:', e.message);
