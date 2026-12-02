@@ -603,6 +603,155 @@
     return 'English';
   }
 
+  var AUDIO_LANG_MAP = {
+    ja: { name: 'Japanese', tag: 'JPN', code: 'ja' },
+    jpn: { name: 'Japanese', tag: 'JPN', code: 'ja' },
+    japanese: { name: 'Japanese', tag: 'JPN', code: 'ja' },
+    en: { name: 'English', tag: 'ENG', code: 'en' },
+    eng: { name: 'English', tag: 'ENG', code: 'en' },
+    english: { name: 'English', tag: 'ENG', code: 'en' },
+    hi: { name: 'Hindi', tag: 'HIN', code: 'hi' },
+    hin: { name: 'Hindi', tag: 'HIN', code: 'hi' },
+    hindi: { name: 'Hindi', tag: 'HIN', code: 'hi' },
+    ta: { name: 'Tamil', tag: 'TAM', code: 'ta' },
+    tam: { name: 'Tamil', tag: 'TAM', code: 'ta' },
+    tamil: { name: 'Tamil', tag: 'TAM', code: 'ta' },
+    te: { name: 'Telugu', tag: 'TEL', code: 'te' },
+    tel: { name: 'Telugu', tag: 'TEL', code: 'te' },
+    telugu: { name: 'Telugu', tag: 'TEL', code: 'te' },
+    ml: { name: 'Malayalam', tag: 'MAL', code: 'ml' },
+    mal: { name: 'Malayalam', tag: 'MAL', code: 'ml' },
+    malayalam: { name: 'Malayalam', tag: 'MAL', code: 'ml' },
+    kn: { name: 'Kannada', tag: 'KAN', code: 'kn' },
+    kan: { name: 'Kannada', tag: 'KAN', code: 'kn' },
+    kannada: { name: 'Kannada', tag: 'KAN', code: 'kn' },
+    de: { name: 'German', tag: 'DEU', code: 'de' },
+    deu: { name: 'German', tag: 'DEU', code: 'de' },
+    ger: { name: 'German', tag: 'DEU', code: 'de' },
+    german: { name: 'German', tag: 'DEU', code: 'de' },
+    fr: { name: 'French', tag: 'FRA', code: 'fr' },
+    fra: { name: 'French', tag: 'FRA', code: 'fr' },
+    fre: { name: 'French', tag: 'FRA', code: 'fr' },
+    french: { name: 'French', tag: 'FRA', code: 'fr' },
+    es: { name: 'Spanish', tag: 'SPA', code: 'es' },
+    spa: { name: 'Spanish', tag: 'SPA', code: 'es' },
+    spanish: { name: 'Spanish', tag: 'SPA', code: 'es' },
+    pt: { name: 'Portuguese', tag: 'POR', code: 'pt' },
+    por: { name: 'Portuguese', tag: 'POR', code: 'pt' },
+    portuguese: { name: 'Portuguese', tag: 'POR', code: 'pt' },
+    it: { name: 'Italian', tag: 'ITA', code: 'it' },
+    ita: { name: 'Italian', tag: 'ITA', code: 'it' },
+    italian: { name: 'Italian', tag: 'ITA', code: 'it' },
+    ru: { name: 'Russian', tag: 'RUS', code: 'ru' },
+    rus: { name: 'Russian', tag: 'RUS', code: 'ru' },
+    russian: { name: 'Russian', tag: 'RUS', code: 'ru' },
+    ar: { name: 'Arabic', tag: 'ARA', code: 'ar' },
+    ara: { name: 'Arabic', tag: 'ARA', code: 'ar' },
+    arabic: { name: 'Arabic', tag: 'ARA', code: 'ar' },
+    ko: { name: 'Korean', tag: 'KOR', code: 'ko' },
+    kor: { name: 'Korean', tag: 'KOR', code: 'ko' },
+    korean: { name: 'Korean', tag: 'KOR', code: 'ko' },
+    zh: { name: 'Chinese', tag: 'CHI', code: 'zh' },
+    zho: { name: 'Chinese', tag: 'CHI', code: 'zh' },
+    chi: { name: 'Chinese', tag: 'CHI', code: 'zh' },
+    chinese: { name: 'Chinese', tag: 'CHI', code: 'zh' }
+  };
+
+  function resolveAudioMeta(rawName, rawLang) {
+    var nameStr = String(rawName || '').trim();
+    var langStr = String(rawLang || '').trim();
+    var langKey = langStr.toLowerCase().split(/[-_]/)[0];
+    var nameKey = nameStr.toLowerCase().replace(/\s*\([^)]*\)/g, '').trim();
+
+    if (AUDIO_LANG_MAP[langKey]) return AUDIO_LANG_MAP[langKey];
+    if (AUDIO_LANG_MAP[nameKey]) return AUDIO_LANG_MAP[nameKey];
+
+    var display = nameStr || (langStr ? langStr.toUpperCase() : 'Audio');
+    var tagSource = langKey || nameKey || 'AUD';
+    return {
+      name: display,
+      tag: tagSource.slice(0, 3).toUpperCase(),
+      code: langKey ? langKey.slice(0, 2) : tagSource.slice(0, 2)
+    };
+  }
+
+  function resolveRelativeM3u8Url(ref, baseUrl) {
+    if (!ref) return '';
+    if (/^https?:\/\//i.test(ref)) return ref;
+    try {
+      return new URL(ref, baseUrl).href;
+    } catch (_) {
+      if (ref.charAt(0) === '/') {
+        var originMatch = String(baseUrl || '').match(/^(https?:\/\/[^\/]+)/);
+        return originMatch ? (originMatch[1] + ref) : ref;
+      }
+      return String(baseUrl || '').replace(/\/[^\/]*$/, '/') + ref;
+    }
+  }
+
+  function parseMasterPlaylistMeta(m3u8Text, baseUrl) {
+    var lines = String(m3u8Text || '').split(/\r?\n/);
+    var seenTags = {};
+    var audioTracks = [];
+    var subs = [];
+    var maxHeight = 0;
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.indexOf('#EXT-X-MEDIA:TYPE=AUDIO') === 0) {
+        var nameMatch = line.match(/NAME="([^"]+)"/);
+        var langMatch = line.match(/LANGUAGE="([^"]+)"/);
+        var audioInfo = resolveAudioMeta(nameMatch ? nameMatch[1] : '', langMatch ? langMatch[1] : '');
+        if (audioInfo && !seenTags[audioInfo.tag] && audioInfo.tag !== 'UND' && audioInfo.tag !== 'UNK') {
+          seenTags[audioInfo.tag] = true;
+          audioTracks.push(audioInfo);
+        }
+      } else if (line.indexOf('#EXT-X-MEDIA:TYPE=SUBTITLES') === 0) {
+        var sNameMatch = line.match(/NAME="([^"]+)"/);
+        var sLangMatch = line.match(/LANGUAGE="([^"]+)"/);
+        var uriMatch = line.match(/URI="([^"]+)"/);
+        if (uriMatch && uriMatch[1]) {
+          var subUrl = resolveRelativeM3u8Url(uriMatch[1], baseUrl);
+          if (/\.vtt(?:$|\?)/i.test(subUrl)) {
+            subs.push({
+              url: subUrl,
+              lang: sLangMatch ? sLangMatch[1] : 'en',
+              label: sNameMatch ? sNameMatch[1] : (sLangMatch ? sLangMatch[1] : 'Subtitle')
+            });
+          }
+        }
+      } else if (line.indexOf('#EXT-X-STREAM-INF:') === 0) {
+        var resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+        if (resMatch) {
+          var h = parseInt(resMatch[1], 10);
+          if (h > maxHeight) maxHeight = h;
+        }
+      }
+    }
+
+    return {
+      audioTracks: audioTracks,
+      subs: subs,
+      maxHeight: maxHeight
+    };
+  }
+
+  function inspectMasterM3u8(url, headers) {
+    if (!url || !/\.m3u8(?:$|\?)/i.test(url)) {
+      return Promise.resolve(null);
+    }
+    return fetchWithTimeout(url, { headers: headers || {} }, 3500)
+      .then(function (res) {
+        if (!res || !res.ok) return null;
+        return res.text();
+      })
+      .then(function (text) {
+        if (!text || text.indexOf('#EXTM3U') === -1) return null;
+        return parseMasterPlaylistMeta(text, url);
+      })
+      .catch(function () { return null; });
+  }
+
   function formatSubtitles(rawSubs, mediaHeaders) {
     if (!Array.isArray(rawSubs)) return [];
     var seen = {};
@@ -660,7 +809,7 @@
       track: track
     }).then(function (playResp) {
       var sources = (playResp && Array.isArray(playResp.sources)) ? playResp.sources : [];
-      if (sources.length === 0) return [];
+      if (sources.length === 0) return { streams: [], availableTracks: (playResp && playResp.tracks) || [] };
 
       // Prioritize direct HLS first, then try up to 1 mirror resolver (2 if direct failed) to stay gentle on rate limits
       var directSources = [];
@@ -692,63 +841,111 @@
 
       return resolverPromise.then(function (resolvedMirrors) {
         var validSources = directSources.concat(resolvedMirrors);
-        if (validSources.length === 0) return [];
+        if (validSources.length === 0) return { streams: [], availableTracks: playResp.tracks || [] };
 
         var epTag = !isMovie ? ('S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0')) : '';
         var titlePrefix = !isMovie ? (details.title + ' ' + epTag) : (details.title + (details.year ? ' (' + details.year + ')' : ''));
         var isDub = track === 'dub';
-        var langLabel = isDub ? 'English' : 'Japanese';
-        var langTag = isDub ? 'ENG · DUB' : 'JPN · SUB';
-        var langCode = isDub ? 'en' : 'ja';
+        var isHsub = track === 'hsub';
+        var defaultLangLabel = isDub ? 'English' : 'Japanese';
+        var defaultLangTag = isDub ? 'ENG · DUB' : (isHsub ? 'JPN · HARDSUB' : 'JPN · SUB');
+        var defaultLangCode = isDub ? 'en' : 'ja';
 
-        // Collect fallback subtitles across resolved servers on the same track
-        var trackSubs = [];
-        for (var i = 0; i < validSources.length; i++) {
-          var formatted = formatSubtitles(validSources[i].subtitles, validSources[i].media_headers);
-          if (formatted.length > 0) {
-            trackSubs = formatted;
-            break;
-          }
-        }
-
-        var seenUrls = {};
-        var streams = [];
-
-        validSources.forEach(function (src) {
-          var urlKey = String(src.url).split('?')[0];
-          if (seenUrls[urlKey]) return;
-          seenUrls[urlKey] = true;
-
-          var rawServer = src.server ? String(src.server) : 'AniFam';
-          var isPrimary = rawServer.toLowerCase() === 'anifam';
-          var displayServer = isPrimary ? 'Direct' : rawServer;
-          var titleServer = isPrimary ? 'AniFam' : ('AniFam ' + rawServer);
-          var quality = getTopQualityLabel(src.qualities);
+        var prepared = validSources.map(function (src) {
           var headers = buildMediaHeaders(src.url, src.media_headers);
-          var subs = formatSubtitles(src.subtitles, headers);
-          if (subs.length === 0 && trackSubs.length > 0) subs = trackSubs;
-
-          var isMp4 = String(src.kind || '').toLowerCase() === 'mp4' || /\.mp4(?:$|[?#])/i.test(src.url);
-
-          streams.push({
-            name: 'AniFam | ' + displayServer + ' • ' + langLabel + ' [' + langTag + '] (' + quality + ')',
-            title: titlePrefix + ' [' + langTag + '] - ' + titleServer + ' [' + quality + ']',
-            url: src.url,
-            quality: quality,
-            size: isMovie ? '1.8 GB' : '650 MB',
-            type: isMp4 ? 'mp4' : 'm3u8',
-            format: isMp4 ? 'mp4' : 'hls',
-            provider: 'anifam',
-            language: langCode,
-            headers: headers,
-            subtitles: subs,
-            _rank: (isDub ? 0 : 200) + (isPrimary ? 50 : 10) + (parseInt(quality, 10) || 1080)
+          return inspectMasterM3u8(src.url, headers).then(function (m3u8Meta) {
+            return { src: src, headers: headers, m3u8Meta: m3u8Meta };
           });
         });
 
-        return streams;
+        return Promise.all(prepared).then(function (enrichedList) {
+          // Collect fallback subtitles across resolved servers on the same track
+          var trackSubs = [];
+          for (var i = 0; i < enrichedList.length; i++) {
+            var item = enrichedList[i];
+            var rawSubs = (item.src.subtitles || []).concat((item.m3u8Meta && item.m3u8Meta.subs) || []);
+            var formatted = formatSubtitles(rawSubs, item.headers);
+            if (formatted.length > 0) {
+              trackSubs = formatted;
+              break;
+            }
+          }
+
+          var seenUrls = {};
+          var streams = [];
+
+          enrichedList.forEach(function (entry) {
+            var src = entry.src;
+            var headers = entry.headers;
+            var m3u8Meta = entry.m3u8Meta;
+            var urlKey = String(src.url).split('?')[0];
+            if (seenUrls[urlKey]) return;
+            seenUrls[urlKey] = true;
+
+            var rawServer = src.server ? String(src.server) : 'AniFam';
+            var isPrimary = rawServer.toLowerCase() === 'anifam';
+            var displayServer = isPrimary ? 'Direct' : rawServer;
+            var titleServer = isPrimary ? 'AniFam' : ('AniFam ' + rawServer);
+
+            var quality = getTopQualityLabel(src.qualities);
+            if (m3u8Meta && m3u8Meta.maxHeight) {
+              quality = m3u8Meta.maxHeight >= 2160 ? '4K' : (m3u8Meta.maxHeight + 'p');
+            }
+
+            var rawSubs = (src.subtitles || []).concat((m3u8Meta && m3u8Meta.subs) || []);
+            var subs = formatSubtitles(rawSubs, headers);
+            if (subs.length === 0 && trackSubs.length > 0) subs = trackSubs;
+
+            var audioTracks = (m3u8Meta && Array.isArray(m3u8Meta.audioTracks)) ? m3u8Meta.audioTracks : [];
+            var langLabel = defaultLangLabel;
+            var langTag = defaultLangTag;
+            var langCode = defaultLangCode;
+            var titleAudioTag = defaultLangTag;
+            var audioBonus = isDub ? 0 : 200;
+
+            if (audioTracks.length > 1) {
+              langLabel = 'Multi';
+              langTag = audioTracks.map(function (a) { return a.tag; }).join(' · ');
+              titleAudioTag = 'MULTI · ' + audioTracks.map(function (a) { return a.name; }).join(' · ');
+              langCode = 'multi';
+              audioBonus = 260;
+            } else if (audioTracks.length === 1) {
+              langLabel = audioTracks[0].name;
+              langTag = audioTracks[0].tag + (isDub ? ' · DUB' : (isHsub ? ' · HARDSUB' : ' · SUB'));
+              titleAudioTag = langTag;
+              langCode = audioTracks[0].code;
+              audioBonus = audioTracks[0].code === 'ja' ? 200 : 120;
+            }
+
+            var isMp4 = String(src.kind || '').toLowerCase() === 'mp4' || /\.mp4(?:$|[?#])/i.test(src.url);
+            var streamBadge = audioTracks.length > 1
+              ? '[MULTI] [' + langTag + ']'
+              : langLabel + ' [' + langTag + ']';
+
+            streams.push({
+              name: 'AniFam | ' + displayServer + ' • ' + streamBadge + ' (' + quality + ')',
+              title: titlePrefix + ' [' + titleAudioTag + '] - ' + titleServer + ' [' + quality + ']',
+              url: src.url,
+              quality: quality,
+              size: isMovie ? '1.8 GB' : '650 MB',
+              type: isMp4 ? 'mp4' : 'm3u8',
+              format: isMp4 ? 'mp4' : 'hls',
+              provider: 'anifam',
+              language: langCode,
+              headers: headers,
+              subtitles: subs,
+              _urlKey: urlKey,
+              _rank: audioBonus + (isPrimary ? 50 : 10) + (parseInt(quality, 10) || 1080)
+            });
+          });
+
+          return {
+            streams: streams,
+            availableTracks: Array.isArray(playResp && playResp.tracks) ? playResp.tracks : []
+          };
+        });
       });
-    }).catch(function () { return []; });
+    }).catch(function () { return { streams: [], availableTracks: [] }; });
   }
 
   /* =========================================================================
@@ -823,24 +1020,71 @@
               var tracks = [];
               var hasSub = matchedEp.has_sub === undefined || matchedEp.has_sub === true || matchedEp.has_sub === 1 || matchedEp.has_sub === '1' || matchedEp.has_sub === 'true';
               var hasDub = matchedEp.has_dub === true || matchedEp.has_dub === 1 || matchedEp.has_dub === '1' || matchedEp.has_dub === 'true';
+              var hasHsub = matchedEp.has_hsub === true || matchedEp.has_hsub === 1 || matchedEp.has_hsub === '1' || matchedEp.has_hsub === 'true';
               if (hasSub) tracks.push('sub');
               if (hasDub) tracks.push('dub');
+              if (hasHsub) tracks.push('hsub');
               if (tracks.length === 0) tracks.push('sub');
+
+              var queriedTracks = {};
+              tracks.forEach(function (t) { queriedTracks[t] = true; });
 
               return Promise.all(
                 tracks.map(function (track) {
                   return extractTrackStreams(matchedEp.id, track, details, season, episode, isMovie);
                 })
               ).then(function (groups) {
-                var all = [];
+                var extraTracks = [];
                 groups.forEach(function (g) {
-                  if (Array.isArray(g)) all = all.concat(g);
+                  if (g && Array.isArray(g.availableTracks)) {
+                    g.availableTracks.forEach(function (t) {
+                      var tName = String(t || '').trim();
+                      if (tName && !queriedTracks[tName]) {
+                        queriedTracks[tName] = true;
+                        extraTracks.push(tName);
+                      }
+                    });
+                  }
+                });
+
+                if (extraTracks.length === 0) return groups;
+                return Promise.all(
+                  extraTracks.map(function (track) {
+                    return extractTrackStreams(matchedEp.id, track, details, season, episode, isMovie);
+                  })
+                ).then(function (extraGroups) {
+                  return groups.concat(extraGroups);
+                });
+              }).then(function (allGroups) {
+                var mergedByUrl = {};
+                var all = [];
+                allGroups.forEach(function (g) {
+                  var list = (g && Array.isArray(g.streams)) ? g.streams : (Array.isArray(g) ? g : []);
+                  list.forEach(function (s) {
+                    var key = s._urlKey || String(s.url).split('?')[0];
+                    if (mergedByUrl[key]) {
+                      var existing = mergedByUrl[key];
+                      if ((!existing.subtitles || existing.subtitles.length === 0) && s.subtitles && s.subtitles.length > 0) {
+                        existing.subtitles = s.subtitles;
+                      }
+                      if ((s._rank || 0) > (existing._rank || 0)) {
+                        existing.name = s.name;
+                        existing.title = s.title;
+                        existing.language = s.language;
+                        existing._rank = s._rank;
+                      }
+                      return;
+                    }
+                    mergedByUrl[key] = s;
+                    all.push(s);
+                  });
                 });
                 all.sort(function (a, b) {
                   return (b._rank || 0) - (a._rank || 0);
                 });
                 return all.map(function (s) {
                   delete s._rank;
+                  delete s._urlKey;
                   return s;
                 });
               });

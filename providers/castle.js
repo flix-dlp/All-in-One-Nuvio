@@ -6950,8 +6950,14 @@ var CryptoJS = (function () {
 
     var defaultQuality = '720p';
 
+    var hasAdultUrl = function (u) {
+      return /\/(?:01_)?erotic\//i.test(String(u || ''));
+    };
+
     if (block.videos && Array.isArray(block.videos) && block.videos.length > 0) {
       block.videos.forEach(function (v) {
+        var streamUrl = v.url || mainUrl;
+        if (hasAdultUrl(streamUrl)) return;
         var q = v.resolutionDescription || v.resolution || defaultQuality;
         q = q.replace(/^(SD|HD|FHD)\s+/i, '');
         var qLower = q.toString().toLowerCase().replace(/p$/, '').trim();
@@ -6969,7 +6975,7 @@ var CryptoJS = (function () {
         streams.push({
           name: streamName,
           title: titleStr,
-          url: v.url || mainUrl,
+          url: streamUrl,
           quality: qNorm,
           size: sizeStr,
           headers: PLAYBACK_HEADERS,
@@ -6977,7 +6983,7 @@ var CryptoJS = (function () {
           subtitles: subs
         });
       });
-    } else {
+    } else if (!hasAdultUrl(mainUrl)) {
       var sNorm = '720p';
       var sBadge = '720p HD';
       var sSizeStr = formatSize(block.size);
@@ -7011,6 +7017,143 @@ var CryptoJS = (function () {
     });
   }
 
+  function cleanCastleTitle(str) {
+    return String(str || '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function extractCastleRowYear(row) {
+    if (row && row.year) {
+      var yDirect = parseInt(row.year, 10);
+      if (yDirect >= 1900 && yDirect <= 2100) return yDirect;
+    }
+    if (row && row.publishTime) {
+      var ts = Number(row.publishTime);
+      if (ts > 100000000000) {
+        var d = new Date(ts);
+        if (!isNaN(d.getTime())) return d.getUTCFullYear();
+      }
+    }
+    return null;
+  }
+
+  function isAdultCastleRow(row) {
+    if (!row) return false;
+    var adultWords = ['erotic', 'adult', '18+', 'nsfw', 'softcore', 'porn', 'xxx'];
+    var tags = Array.isArray(row.tags) ? row.tags : [];
+    for (var i = 0; i < tags.length; i++) {
+      var tl = String(tags[i] || '').toLowerCase();
+      for (var j = 0; j < adultWords.length; j++) {
+        if (tl.indexOf(adultWords[j]) >= 0) return true;
+      }
+    }
+    var typeName = String(row.movieTypeName || '').toLowerCase();
+    for (var k = 0; k < adultWords.length; k++) {
+      if (typeName.indexOf(adultWords[k]) >= 0) return true;
+    }
+    return false;
+  }
+
+  function scoreCastleRow(row, parsedTmdb, mediaType) {
+    var rTitleRaw = row.title || row.name || '';
+    var targetClean = cleanCastleTitle(parsedTmdb.title);
+    var candClean = cleanCastleTitle(rTitleRaw);
+    if (!targetClean || !candClean) return -999;
+
+    if (isAdultCastleRow(row)) return -999;
+
+    var stopWords = { 'the': 1, 'a': 1, 'an': 1, 'of': 1, 'and': 1, 'in': 1, 'to': 1, 'for': 1 };
+    var targetWords = targetClean.split(' ').filter(function (w) { return w && !stopWords[w]; });
+    var candWords = candClean.split(' ').filter(function (w) { return w && !stopWords[w]; });
+    if (targetWords.length === 0) targetWords = targetClean.split(' ').filter(Boolean);
+    if (candWords.length === 0) candWords = candClean.split(' ').filter(Boolean);
+    if (targetWords.length === 0 || candWords.length === 0) return -999;
+
+    var candWordSet = {};
+    candWords.forEach(function (w) { candWordSet[w] = true; });
+    var targetWordSet = {};
+    targetWords.forEach(function (w) { targetWordSet[w] = true; });
+
+    var matchedTarget = 0;
+    targetWords.forEach(function (w) { if (candWordSet[w]) matchedTarget++; });
+    var matchedCand = 0;
+    candWords.forEach(function (w) { if (targetWordSet[w]) matchedCand++; });
+
+    var targetRatio = matchedTarget / targetWords.length;
+    var candRatio = matchedCand / candWords.length;
+
+    var score = 0;
+    if (candClean === targetClean) {
+      score += 100;
+    } else if (targetRatio >= 0.8 && candRatio >= 0.75) {
+      score += 65;
+    } else if (parsedTmdb.isAnime && candClean.indexOf(targetClean) === 0) {
+      score += 45;
+    } else {
+      return -999;
+    }
+
+    // Sequel marker parity check
+    var seqRegex = /\b(2|3|4|5|6|7|8|9|10|ii|iii|iv|v|vi|part\s*\d+|chapter\s*\d+)\b/i;
+    var tSeq = targetClean.match(seqRegex);
+    var cSeq = candClean.match(seqRegex);
+    var tSeqNorm = tSeq ? tSeq[0].replace(/\s+/g, '') : '';
+    var cSeqNorm = cSeq ? cSeq[0].replace(/\s+/g, '') : '';
+    if (tSeqNorm !== cSeqNorm) return -999;
+
+    // Media type check (Movies = 2, TV shows = 1, Anime = 5)
+    var isTvReq = mediaType === 'tv' || mediaType === 'series';
+    var isRowTv = row.movieType === 1 || String(row.movieTypeName || '').toLowerCase() === 'tv shows';
+    var isRowMovie = row.movieType === 2 || String(row.movieTypeName || '').toLowerCase() === 'movies';
+    var isRowAnime = row.movieType === 5 || String(row.movieTypeName || '').toLowerCase() === 'anime';
+    if (!isRowAnime && row.tags && Array.isArray(row.tags)) {
+      isRowAnime = row.tags.some(function (t) {
+        var tl = String(t).toLowerCase();
+        return tl.indexOf('animation') >= 0 || tl.indexOf('anime') >= 0 || tl.indexOf('cartoon') >= 0;
+      });
+    }
+
+    if (!parsedTmdb.isAnime) {
+      if (!isTvReq && isRowTv) return -999;
+      if (isTvReq && isRowMovie) score -= 120;
+      if (!isTvReq && isRowMovie) score += 25;
+      if (isTvReq && isRowTv) score += 25;
+    }
+
+    var intro = (row.briefIntroduction || '').toLowerCase();
+    var rNameLower = rTitleRaw.toLowerCase();
+    var isRowLiveAction = intro.indexOf('live-action') >= 0 || intro.indexOf('live action') >= 0 || rNameLower.indexOf('live action') >= 0;
+
+    if (parsedTmdb.isAnime) {
+      if (isRowAnime) score += 60;
+      if (isRowLiveAction) score -= 150;
+      if (row.languages && row.languages.indexOf('Japanese') >= 0) score += 30;
+      if (row.countries && row.countries.indexOf('Japan') >= 0) score += 20;
+    } else {
+      if (isRowLiveAction) score += 60;
+      if (isRowAnime) score -= 120;
+    }
+
+    // Year check
+    var rowYear = extractCastleRowYear(row);
+    if (parsedTmdb.year && rowYear) {
+      if (!isTvReq) {
+        var diff = Math.abs(rowYear - parsedTmdb.year);
+        if (diff <= 1) score += 35;
+        else if (diff > 2) score -= 90;
+      } else {
+        if (rowYear >= parsedTmdb.year - 1) score += 20;
+        else if (rowYear < parsedTmdb.year - 2) score -= 60;
+      }
+    }
+
+    return score;
+  }
+
   function getStreams(tmdbId, mediaType, season, episode) {
     mediaType = mediaType || 'movie';
     var parsedTmdb = null;
@@ -7029,54 +7172,23 @@ var CryptoJS = (function () {
       if (rows.length === 0) throw new Error('No match found on Castle');
 
       var targetId = null;
-      var lowerTitle = (parsedTmdb.title || '').toLowerCase().trim();
       var scoredRows = [];
 
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
-        var rName = (r.title || r.name || '').toLowerCase().trim();
         var rowId = r.id || r.redirectId || r.redirectIdStr;
         if (!rowId) continue;
 
-        var score = 0;
-        if (rName === lowerTitle) {
-          score += 50;
-        } else if (rName.indexOf(lowerTitle) >= 0 || lowerTitle.indexOf(rName) >= 0) {
-          score += 30;
-        } else {
-          continue;
-        }
-
-        var isRowAnime = (r.movieTypeName === 'Anime' || r.movieType === 5);
-        if (!isRowAnime && r.tags && Array.isArray(r.tags)) {
-          isRowAnime = r.tags.some(function (t) {
-            var tl = String(t).toLowerCase();
-            return tl.indexOf('animation') >= 0 || tl.indexOf('anime') >= 0 || tl.indexOf('cartoon') >= 0;
-          });
-        }
-        var intro = (r.briefIntroduction || '').toLowerCase();
-        var isRowLiveAction = intro.indexOf('live-action') >= 0 || intro.indexOf('live action') >= 0 || rName.indexOf('live action') >= 0;
-
-        if (parsedTmdb.isAnime) {
-          if (isRowAnime) score += 60;
-          if (isRowLiveAction) score -= 120;
-          if (r.languages && r.languages.indexOf('Japanese') >= 0) score += 30;
-          if (r.countries && r.countries.indexOf('Japan') >= 0) score += 20;
-        } else {
-          if (isRowLiveAction) score += 60;
-          if (isRowAnime) score -= 80;
-        }
-
+        var score = scoreCastleRow(r, parsedTmdb, mediaType);
+        if (score <= 0) continue;
         scoredRows.push({ id: rowId, score: score, row: r });
       }
 
       scoredRows.sort(function (a, b) { return b.score - a.score; });
-      if (scoredRows.length > 0 && scoredRows[0].score > 0) {
+      if (scoredRows.length > 0 && scoredRows[0].score >= 50) {
         targetId = scoredRows[0].id;
-      } else if (rows[0]) {
-        targetId = rows[0].id || rows[0].redirectId || rows[0].redirectIdStr;
       }
-      if (!targetId) throw new Error('Could not resolve Castle movie ID');
+      if (!targetId) throw new Error('No accurate match found on Castle');
 
       return getDetails(secKey, targetId.toString()).then(function (det) {
         return { movieId: targetId.toString(), details: det };
