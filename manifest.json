@@ -1,7 +1,7 @@
 {
   "name": "All-in-One-Nuvio",
-  "version": "1.7.1",
-  "description": "High-speed Bollywood, Hollywood, Anime & TV Series streams with Castle VIP, NetMirror (Net77), Bingr Multi-Source & MovieBox - Standalone Zero-Server",
+  "version": "1.8.0",
+  "description": "High-speed Bollywood, Hollywood, Anime & TV Series streams with Castle VIP, NetMirror (Net77), Bingr Multi-Source, MovieBox & AniFam - Standalone Zero-Server",
   "scrapers": [
     {
       "id": "castle",
@@ -62,6 +62,21 @@
       "formats": ["mp4", "mpd"],
       "logo": "https://img.icons8.com/color/96/clapperboard.png",
       "contentLanguage": ["en", "hi", "ta", "te", "ml", "kn", "ja", "multi"]
+    },
+    {
+      "id": "anifam",
+      "name": "⛩️ AniFam Anime",
+      "description": "Direct AniFam 1080p HLS streams for Anime Series & Movies with Japanese Sub and English Dub",
+      "version": "1.8.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["anime", "tv", "movie"],
+      "filename": "providers/anifam.js",
+      "main": "providers/anifam.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["m3u8"],
+      "logo": "https://anifam.net/favicon.ico",
+      "contentLanguage": ["ja", "en", "multi"]
     }
   ],
   "providers": [
@@ -124,6 +139,21 @@
       "formats": ["mp4", "mpd"],
       "logo": "https://img.icons8.com/color/96/clapperboard.png",
       "contentLanguage": ["en", "hi", "ta", "te", "ml", "kn", "ja", "multi"]
+    },
+    {
+      "id": "anifam",
+      "name": "⛩️ AniFam Anime",
+      "description": "Direct AniFam 1080p HLS streams for Anime Series & Movies with Japanese Sub and English Dub",
+      "version": "1.8.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["anime", "tv", "movie"],
+      "filename": "providers/anifam.js",
+      "main": "providers/anifam.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["m3u8"],
+      "logo": "https://anifam.net/favicon.ico",
+      "contentLanguage": ["ja", "en", "multi"]
     }
   ]
 }

@@ -1,6 +1,6 @@
 /**
  * Test script for Nuvio & Euthopiar Provider Plugins
- * Verifies Castle VIP, NetMirror (Net77), Bingr & MovieBox Scrapers
+ * Verifies Castle VIP, NetMirror (Net77), Bingr, MovieBox & AniFam Scrapers
  */
 try {
   var dns = require('dns');
@@ -13,10 +13,11 @@ const castle = require('./providers/castle.js');
 const net77 = require('./providers/net77.js');
 const bingr = require('./providers/bingr.js');
 const moviebox = require('./providers/moviebox.js');
+const anifam = require('./providers/anifam.js');
 
 async function testAll() {
   console.log('====================================================');
-  console.log('🚀 TESTING CASTLE VIP, NET77, BINGR & MOVIEBOX PLUGINS');
+  console.log('🚀 TESTING CASTLE VIP, NET77, BINGR, MOVIEBOX & ANIFAM');
   console.log('====================================================\n');
 
   // 1. Castle VIP
@@ -105,6 +106,16 @@ async function testAll() {
     if (mbAnimeS23 && mbAnimeS23.length > 0) {
       console.log(`   Sample: ${mbAnimeS23[0].name} (${mbAnimeS23[0].quality}) - ${mbAnimeS23[0].url.substring(0, 80)}`);
     }
+    const afAnime = await anifam.getStreams('37854', 'tv', 1, 1);
+    console.log(`✅ AniFam Anime S01E01 returned ${afAnime ? afAnime.length : 0} streams`);
+    if (afAnime && afAnime.length > 0) {
+      console.log(`   Sample: ${afAnime[0].name} (${afAnime[0].quality}) - ${afAnime[0].url.substring(0, 80)}`);
+    }
+    const afAnimeS23 = await anifam.getStreams('37854', 'tv', 23, 25);
+    console.log(`✅ AniFam Anime S23E25 returned ${afAnimeS23 ? afAnimeS23.length : 0} streams`);
+    if (afAnimeS23 && afAnimeS23.length > 0) {
+      console.log(`   Sample: ${afAnimeS23[0].name} (${afAnimeS23[0].quality}) - ${afAnimeS23[0].url.substring(0, 80)}`);
+    }
   } catch (e) {
     console.error('❌ Anime test error:', e.message);
   }
@@ -126,6 +137,8 @@ async function testAll() {
     if (mbLive && mbLive.length > 0) {
       console.log(`   Sample: ${mbLive[0].name} (${mbLive[0].quality}) - ${mbLive[0].url.substring(0, 80)}`);
     }
+    const afLive = await anifam.getStreams('111110', 'tv', 1, 1);
+    console.log(`✅ AniFam Live Action skipped cleanly (returned ${afLive ? afLive.length : 0} streams)`);
   } catch (e) {
     console.error('❌ Live Action test error:', e.message);
   }

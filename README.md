@@ -2,7 +2,7 @@
 
 Official Community Scraper & Provider Repository for **[Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile)** (Android / iOS / TV).
 
-Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Multi-OTT Adaptive HLS), **Bingr** (Multi-Source Streaming), and **MovieBox** (4K/1080p Direct MP4 & DASH) with full **Multi-Audio (Hindi, English, Tamil, Telugu, etc.)** in up to 4K, 1080p, 720p, and 480p.
+Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Multi-OTT Adaptive HLS), **Bingr** (Multi-Source Streaming), **MovieBox** (4K/1080p Direct MP4 & DASH), and **AniFam** (1080p Sub & Dub Anime HLS) with full **Multi-Audio (Hindi, English, Tamil, Telugu, Japanese, etc.)** in up to 4K, 1080p, 720p, and 480p.
 
 ---
 
@@ -19,7 +19,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 
 ---
 
-## 📦 Included Providers (v1.7.1)
+## 📦 Included Providers (v1.8.0)
 
 | Provider | ID | Description | Audio / Quality |
 | :--- | :--- | :--- | :--- |
@@ -27,6 +27,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 | **🌐 NetMirror (Net77)** | `net77` | Multi-OTT master HLS streams from Netflix, Prime & Hotstar | Multi-Audio (Hindi, English, Tamil, Telugu, etc.) |
 | **⚡ Bingr Multi-Source** | `bingr` | Aggregated streams from Vidbolt, Punkflix, Flikhub, Filmu | Multi-Audio & Subtitles (1080p, 720p) |
 | **🎬 MovieBox Streams** | `moviebox` | Direct MovieBox MP4 & DASH streams for movies, series & anime | Multi-Audio & Subtitles (4K, 1080p, 720p, 480p) |
+| **⛩️ AniFam Anime** | `anifam` | Direct AniFam adaptive HLS streams for anime series & movies | Japanese Sub & English Dub (1080p, 720p) |
 
 ---
 
