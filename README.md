@@ -19,7 +19,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 
 ---
 
-## 📦 Included Providers (v1.7.0)
+## 📦 Included Providers (v1.7.1)
 
 | Provider | ID | Description | Audio / Quality |
 | :--- | :--- | :--- | :--- |

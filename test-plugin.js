@@ -100,6 +100,11 @@ async function testAll() {
     if (mbAnime && mbAnime.length > 0) {
       console.log(`   Sample: ${mbAnime[0].name} (${mbAnime[0].quality}) - ${mbAnime[0].url.substring(0, 80)}`);
     }
+    const mbAnimeS23 = await moviebox.getStreams('37854', 'tv', 23, 25);
+    console.log(`✅ MovieBox Anime S23E25 returned ${mbAnimeS23 ? mbAnimeS23.length : 0} streams`);
+    if (mbAnimeS23 && mbAnimeS23.length > 0) {
+      console.log(`   Sample: ${mbAnimeS23[0].name} (${mbAnimeS23[0].quality}) - ${mbAnimeS23[0].url.substring(0, 80)}`);
+    }
   } catch (e) {
     console.error('❌ Anime test error:', e.message);
   }

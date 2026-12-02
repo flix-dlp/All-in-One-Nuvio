@@ -685,7 +685,7 @@
     return tryNextKey();
   }
 
-  function parseTmdbPayload(data, mediaType) {
+  function parseTmdbPayload(data, mediaType, resolvedId, imdbId) {
     var isTv = mediaType !== 'movie';
     var title = isTv ? (data.name || data.original_name || data.title) : (data.title || data.original_title || data.name);
     var originalTitle = isTv ? (data.original_name || data.name) : (data.original_title || data.title);
@@ -703,8 +703,25 @@
       originalTitle: originalTitle || '',
       year: year,
       originalLanguage: origLang,
-      isAnime: isAnime
+      isAnime: isAnime,
+      tmdbId: resolvedId ? String(resolvedId) : '',
+      imdbId: imdbId ? String(imdbId) : (data && data.imdb_id ? String(data.imdb_id) : ''),
+      seasons: Array.isArray(data && data.seasons) ? data.seasons : null
     };
+  }
+
+  function fetchTmdbPath(tmdbPath) {
+    var idx = 0;
+    function tryTmdbKey() {
+      if (idx >= TMDB_KEYS.length) {
+        return fetchJsonSafe(TMDB_MIRROR_URL + tmdbPath + (tmdbPath.indexOf('?') === -1 ? '?' : '&') + 'language=en-US');
+      }
+      var key = TMDB_KEYS[idx++];
+      var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
+      var url = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(key);
+      return fetchJsonSafe(url).catch(function () { return tryTmdbKey(); });
+    }
+    return tryTmdbKey();
   }
 
   function fetchTmdbDetails(id, mediaType, extraArgs) {
@@ -712,25 +729,30 @@
     var idStr = String(id || '').trim();
     if (!idStr) return Promise.resolve(null);
 
+    var isImdb = /^tt\d+$/i.test(idStr);
     if (extra.title || extra.name) {
       var yearFromExtra = extra.year || (extra.releaseDate ? String(extra.releaseDate).substring(0, 4) : '');
-      if (yearFromExtra) {
-        var origLang = extra.originalLanguage || extra.original_language || '';
+      var origLang = extra.originalLanguage || extra.original_language || '';
+      var hasAnimeFlag = extra.isAnime !== undefined || Boolean(origLang);
+      if (yearFromExtra && (mediaType === 'movie' || hasAnimeFlag)) {
         return Promise.resolve({
           title: extra.title || extra.name,
           originalTitle: extra.originalTitle || extra.original_title || extra.title || extra.name,
           year: String(yearFromExtra),
           originalLanguage: origLang,
-          isAnime: Boolean(extra.isAnime || mediaType === 'anime' || origLang === 'ja')
+          isAnime: Boolean(extra.isAnime || mediaType === 'anime' || origLang === 'ja'),
+          tmdbId: isImdb ? '' : idStr,
+          imdbId: isImdb ? idStr : (extra.imdbId || ''),
+          seasons: Array.isArray(extra.seasons) ? extra.seasons : null
         });
       }
     }
 
-    var isImdb = /^tt\d+$/i.test(idStr);
     var tmdbIdPromise = isImdb ? resolveImdbToTmdb(idStr, mediaType) : Promise.resolve(idStr);
 
     return tmdbIdPromise.then(function (resolvedId) {
       var tType = mediaType === 'movie' ? 'movie' : 'tv';
+      var knownImdb = isImdb ? idStr : (extra.imdbId || '');
       if (!resolvedId) {
         if (!isImdb) return null;
         var cUrl = 'https://v3-cinemeta.strem.io/meta/' + (tType === 'tv' ? 'series' : 'movie') + '/' + encodeURIComponent(idStr) + '.json';
@@ -742,26 +764,164 @@
             originalTitle: c.meta.name,
             year: c.meta.year ? String(c.meta.year).substring(0, 4) : '',
             originalLanguage: '',
-            isAnime: mediaType === 'anime' || genres.indexOf('Animation') >= 0
+            isAnime: mediaType === 'anime' || genres.indexOf('Animation') >= 0,
+            tmdbId: '',
+            imdbId: idStr,
+            seasons: null,
+            cinemetaVideos: Array.isArray(c.meta.videos) ? c.meta.videos : null
           };
         }).catch(function () { return null; });
       }
 
-      var idx = 0;
-      function tryTmdbKey() {
-        if (idx >= TMDB_KEYS.length) {
-          return fetchJsonSafe(TMDB_MIRROR_URL + '/' + tType + '/' + encodeURIComponent(resolvedId) + '?language=en-US')
-            .then(function (data) { return parseTmdbPayload(data, mediaType); })
-            .catch(function () { return null; });
+      return fetchTmdbPath('/' + tType + '/' + encodeURIComponent(resolvedId))
+        .then(function (data) { return parseTmdbPayload(data, mediaType, resolvedId, knownImdb); })
+        .catch(function () { return null; });
+    });
+  }
+
+  function sumPriorSeasonEpisodes(seasons, targetSeason) {
+    if (!Array.isArray(seasons)) return 0;
+    var total = 0;
+    for (var i = 0; i < seasons.length; i++) {
+      var s = seasons[i];
+      if (!s) continue;
+      var sNum = Number(s.season_number);
+      if (sNum >= 1 && sNum < targetSeason) {
+        total += Number(s.episode_count || 0);
+      }
+    }
+    return total;
+  }
+
+  function resolveAbsoluteFromCinemeta(imdbId, season, episode, cachedVideos) {
+    var videosPromise = Array.isArray(cachedVideos)
+      ? Promise.resolve(cachedVideos)
+      : (imdbId
+        ? fetchJsonSafe('https://v3-cinemeta.strem.io/meta/series/' + encodeURIComponent(imdbId) + '.json')
+            .then(function (c) { return (c && c.meta && Array.isArray(c.meta.videos)) ? c.meta.videos : null; })
+            .catch(function () { return null; })
+        : Promise.resolve(null));
+
+    return videosPromise.then(function (videos) {
+      if (!Array.isArray(videos) || videos.length === 0) return null;
+      var priorCount = 0;
+      var matched = null;
+      for (var i = 0; i < videos.length; i++) {
+        var v = videos[i];
+        if (!v) continue;
+        var vSe = Number(v.season || 0);
+        if (vSe >= 1 && vSe < season) {
+          priorCount++;
+        } else if (vSe === season && Number(v.episode) === episode) {
+          matched = v;
         }
-        var key = TMDB_KEYS[idx++];
-        var url = TMDB_BASE_URL + '/' + tType + '/' + encodeURIComponent(resolvedId) + '?api_key=' + encodeURIComponent(key);
-        return fetchJsonSafe(url)
-          .then(function (data) { return parseTmdbPayload(data, mediaType); })
-          .catch(function () { return tryTmdbKey(); });
+      }
+      if (!matched) return null;
+      return { absoluteEpisode: priorCount + episode, relativeEpisode: episode, title: matched.name || '' };
+    });
+  }
+
+  function resolveEpisodeMapping(tmdbId, details, season, episode) {
+    var d = details || {};
+    var idStr = String(d.tmdbId || tmdbId || '').trim();
+    var isImdb = /^tt\d+$/i.test(idStr);
+    var tmdbIdPromise = (d.tmdbId)
+      ? Promise.resolve(d.tmdbId)
+      : (isImdb ? resolveImdbToTmdb(idStr, 'tv') : Promise.resolve(idStr));
+
+    return tmdbIdPromise.then(function (resolvedId) {
+      var imdbId = d.imdbId || (isImdb ? idStr : '');
+      if (!resolvedId) {
+        return resolveAbsoluteFromCinemeta(imdbId, season, episode, d.cinemetaVideos).then(function (cm) {
+          return {
+            absoluteEpisode: cm ? cm.absoluteEpisode : episode,
+            relativeEpisode: episode
+          };
+        });
       }
 
-      return tryTmdbKey();
+      var seasonsPromise = Array.isArray(d.seasons)
+        ? Promise.resolve(d.seasons)
+        : fetchTmdbPath('/tv/' + encodeURIComponent(resolvedId))
+            .then(function (showData) {
+              if (showData && Array.isArray(showData.seasons)) {
+                d.seasons = showData.seasons;
+                return showData.seasons;
+              }
+              return null;
+            })
+            .catch(function () { return null; });
+
+      var seasonEpPromise = fetchTmdbPath('/tv/' + encodeURIComponent(resolvedId) + '/season/' + encodeURIComponent(season))
+        .catch(function () { return null; });
+
+      return Promise.all([seasonsPromise, seasonEpPromise]).then(function (pair) {
+        var seasons = pair[0];
+        var seasonData = pair[1];
+        var priorCount = sumPriorSeasonEpisodes(seasons, season);
+        var episodes = (seasonData && Array.isArray(seasonData.episodes)) ? seasonData.episodes : [];
+
+        if (episodes.length > 0) {
+          var firstEpNum = Number(episodes[0].episode_number || 0);
+          var usesContinuousNumbering = firstEpNum > 1 && (priorCount === 0 || firstEpNum >= Math.max(2, Math.floor(priorCount * 0.7)));
+
+          if (usesContinuousNumbering) {
+            var matchIdx = -1;
+            for (var i = 0; i < episodes.length; i++) {
+              if (Number(episodes[i].episode_number) === episode) {
+                matchIdx = i;
+                break;
+              }
+            }
+            if (matchIdx !== -1) {
+              return { absoluteEpisode: episode, relativeEpisode: matchIdx + 1 };
+            }
+            if (episode >= 1 && episode <= episodes.length) {
+              var epObj = episodes[episode - 1];
+              var absNum = Number(epObj && epObj.episode_number);
+              return {
+                absoluteEpisode: absNum > 0 ? absNum : (priorCount + episode),
+                relativeEpisode: episode
+              };
+            }
+            // Fallback for minor season boundary discrepancies (e.g. Cinemeta vs TMDB)
+            return resolveAbsoluteFromCinemeta(imdbId, season, episode, d.cinemetaVideos).then(function (cm) {
+              if (cm && cm.title) {
+                var targetName = normalizeTitle(cm.title);
+                for (var j = 0; j < episodes.length; j++) {
+                  if (normalizeTitle(episodes[j].name) === targetName) {
+                    return {
+                      absoluteEpisode: Number(episodes[j].episode_number) || (priorCount + j + 1),
+                      relativeEpisode: j + 1
+                    };
+                  }
+                }
+              }
+              return { absoluteEpisode: priorCount + episode, relativeEpisode: episode };
+            });
+          }
+
+          if (episode >= 1 && episode <= episodes.length) {
+            return { absoluteEpisode: priorCount + episode, relativeEpisode: episode };
+          }
+          if (priorCount > 0 && episode > priorCount && episode <= priorCount + episodes.length) {
+            return { absoluteEpisode: episode, relativeEpisode: episode - priorCount };
+          }
+          return { absoluteEpisode: priorCount + episode, relativeEpisode: episode };
+        }
+
+        if (priorCount > 0) {
+          var fallbackAbs = episode > priorCount ? episode : (priorCount + episode);
+          return { absoluteEpisode: fallbackAbs, relativeEpisode: episode };
+        }
+
+        return resolveAbsoluteFromCinemeta(imdbId, season, episode, d.cinemetaVideos).then(function (cm) {
+          return {
+            absoluteEpisode: cm ? cm.absoluteEpisode : episode,
+            relativeEpisode: episode
+          };
+        });
+      });
     });
   }
 
@@ -1196,8 +1356,10 @@
     });
   }
 
-  function extractDubStreams(dubItem, season, episode, details, primarySubjectData) {
+  function extractDubStreams(dubItem, season, episode, details, primarySubjectData, displaySeason, displayEpisode) {
     var sid = dubItem.id;
+    var dispSe = displaySeason !== undefined ? displaySeason : season;
+    var dispEp = displayEpisode !== undefined ? displayEpisode : episode;
     var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
       '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
 
@@ -1295,7 +1457,7 @@
       var chosenEntries = fullEntries.length > 0 ? fullEntries : rawEntries;
 
       var audioMeta = resolveAudioMeta(dubItem.lang, dubItem.lanCode, dubItem.isSubOnly);
-      var epTag = season > 0 ? ('S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0')) : '';
+      var epTag = dispSe > 0 ? ('S' + String(dispSe).padStart(2, '0') + 'E' + String(dispEp).padStart(2, '0')) : '';
       var titleSuffix = epTag ? ' ' + epTag : (details.year ? ' (' + details.year + ')' : '');
 
       return fetchDubSubtitles(sid, captionResourceId, episode, audioMeta.label).then(function (fetchedSubs) {
@@ -1392,66 +1554,95 @@
     return list.slice(0, 8);
   }
 
-  function getStreamLinks(subjectId, season, episode, details) {
+  function getStreamLinks(subjectId, season, episode, details, rawTmdbId) {
     return movieBoxRequest('GET', '/wefeed-mobile-bff/subject-api/get?subjectId=' + encodeURIComponent(subjectId))
       .then(function (detailRes) {
         var subjectData = detailRes && detailRes.data;
         if (!subjectData) return [];
 
         var dubs = prioritizeDubs(subjectData.dubs, subjectId, subjectData.language, details.isAnime);
-        var allStreams = [];
-        var batchSize = 4;
-        var index = 0;
+        var seNum = Number(subjectData.seNum || 0);
 
-        function runBatch() {
-          if (index >= dubs.length) return Promise.resolve();
-          var slice = dubs.slice(index, index + batchSize);
-          index += batchSize;
-          return Promise.all(
-            slice.map(function (dubItem) {
-              return extractDubStreams(dubItem, season, episode, details, subjectData)
-                .catch(function () { return []; });
-            })
-          ).then(function (groups) {
-            groups.forEach(function (g) {
-              if (Array.isArray(g)) allStreams = allStreams.concat(g);
+        function queryDubBatches(querySeason, queryEpisode) {
+          var allStreams = [];
+          var batchSize = 4;
+          var index = 0;
+
+          function runBatch() {
+            if (index >= dubs.length) return Promise.resolve();
+            var slice = dubs.slice(index, index + batchSize);
+            index += batchSize;
+            return Promise.all(
+              slice.map(function (dubItem) {
+                return extractDubStreams(dubItem, querySeason, queryEpisode, details, subjectData, season, episode)
+                  .catch(function () { return []; });
+              })
+            ).then(function (groups) {
+              groups.forEach(function (g) {
+                if (Array.isArray(g)) allStreams = allStreams.concat(g);
+              });
+              return runBatch();
             });
-            return runBatch();
+          }
+
+          return runBatch().then(function () {
+            // If any non-preview stream exists across dubs, drop preview-only streams
+            var nonPreview = allStreams.filter(function (s) { return !s._isPreview; });
+            var finalStreams = nonPreview.length > 0 ? nonPreview : allStreams;
+
+            // If some dubs lacked subtitles, share any discovered subtitle list as fallback
+            var fallbackSubs = [];
+            for (var i = 0; i < finalStreams.length; i++) {
+              if (finalStreams[i].subtitles && finalStreams[i].subtitles.length > 0) {
+                fallbackSubs = finalStreams[i].subtitles;
+                break;
+              }
+            }
+            finalStreams.forEach(function (s) {
+              if ((!s.subtitles || s.subtitles.length === 0) && fallbackSubs.length > 0) {
+                s.subtitles = fallbackSubs;
+              }
+            });
+
+            finalStreams.sort(function (a, b) {
+              if (a._isPreview !== b._isPreview) return a._isPreview ? 1 : -1;
+              if (a._resNum !== b._resNum) return b._resNum - a._resNum;
+              if (a._isDirect !== b._isDirect) return a._isDirect ? -1 : 1;
+              return (b._sizeBytes || 0) - (a._sizeBytes || 0);
+            });
+
+            return finalStreams.map(function (s) {
+              delete s._resNum;
+              delete s._sizeBytes;
+              delete s._isDirect;
+              delete s._isPreview;
+              return s;
+            });
           });
         }
 
-        return runBatch().then(function () {
-          // If any non-preview stream exists across dubs, drop preview-only streams
-          var nonPreview = allStreams.filter(function (s) { return !s._isPreview; });
-          var finalStreams = nonPreview.length > 0 ? nonPreview : allStreams;
-
-          // If some dubs lacked subtitles, share any discovered subtitle list as fallback
-          var fallbackSubs = [];
-          for (var i = 0; i < finalStreams.length; i++) {
-            if (finalStreams[i].subtitles && finalStreams[i].subtitles.length > 0) {
-              fallbackSubs = finalStreams[i].subtitles;
-              break;
-            }
-          }
-          finalStreams.forEach(function (s) {
-            if ((!s.subtitles || s.subtitles.length === 0) && fallbackSubs.length > 0) {
-              s.subtitles = fallbackSubs;
-            }
+        // Single-season MovieBox entries (e.g. One Piece) store all episodes continuously under se=1
+        if (season > 1 && seNum === 1) {
+          return resolveEpisodeMapping(rawTmdbId, details, season, episode).then(function (mapped) {
+            var absEp = mapped && mapped.absoluteEpisode ? mapped.absoluteEpisode : episode;
+            console.log('[MovieBox] Single-season entry (seNum=1); mapping S' + season + 'E' + episode + ' -> S1E' + absEp);
+            return queryDubBatches(1, absEp);
           });
+        }
 
-          finalStreams.sort(function (a, b) {
-            if (a._isPreview !== b._isPreview) return a._isPreview ? 1 : -1;
-            if (a._resNum !== b._resNum) return b._resNum - a._resNum;
-            if (a._isDirect !== b._isDirect) return a._isDirect ? -1 : 1;
-            return (b._sizeBytes || 0) - (a._sizeBytes || 0);
-          });
-
-          return finalStreams.map(function (s) {
-            delete s._resNum;
-            delete s._sizeBytes;
-            delete s._isDirect;
-            delete s._isPreview;
-            return s;
+        return queryDubBatches(season, episode).then(function (streams) {
+          if (streams.length > 0 || season <= 1) return streams;
+          return resolveEpisodeMapping(rawTmdbId, details, season, episode).then(function (mapped) {
+            if (!mapped) return [];
+            if ((seNum === 0 || season > seNum) && mapped.absoluteEpisode && mapped.absoluteEpisode !== episode) {
+              console.log('[MovieBox] Fallback mapping S' + season + 'E' + episode + ' -> S1E' + mapped.absoluteEpisode);
+              return queryDubBatches(1, mapped.absoluteEpisode);
+            }
+            if (mapped.relativeEpisode && mapped.relativeEpisode !== episode) {
+              console.log('[MovieBox] Fallback relative episode S' + season + 'E' + episode + ' -> S' + season + 'E' + mapped.relativeEpisode);
+              return queryDubBatches(season, mapped.relativeEpisode);
+            }
+            return [];
           });
         });
       });
@@ -1490,7 +1681,7 @@
           console.log('[MovieBox] No matching content found for TMDB: ' + tmdbId);
           return [];
         }
-        return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details);
+        return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details, tmdbId);
       })
       .catch(function (err) {
         console.error('[MovieBox] Unexpected error:', err && err.message ? err.message : err);

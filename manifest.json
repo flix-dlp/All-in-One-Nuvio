@@ -1,6 +1,6 @@
 {
   "name": "All-in-One-Nuvio",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "High-speed Bollywood, Hollywood, Anime & TV Series streams with Castle VIP, NetMirror (Net77), Bingr Multi-Source & MovieBox - Standalone Zero-Server",
   "scrapers": [
     {
@@ -52,7 +52,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "Direct MovieBox 4K/1080p MP4 & DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
-      "version": "1.7.0",
+      "version": "1.7.1",
       "author": "ModFlix Team",
       "supportedTypes": ["movie", "tv", "anime"],
       "filename": "providers/moviebox.js",
@@ -114,7 +114,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "Direct MovieBox 4K/1080p MP4 & DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
-      "version": "1.7.0",
+      "version": "1.7.1",
       "author": "ModFlix Team",
       "supportedTypes": ["movie", "tv", "anime"],
       "filename": "providers/moviebox.js",
