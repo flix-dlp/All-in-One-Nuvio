@@ -23,6 +23,16 @@
     'https://api.inmoviebox.com'
   ];
 
+  var H5_HOST_POOL = [
+    'https://123moviesfree.club',
+    'https://movie-box.co',
+    'https://movieboxonline.net',
+    'https://themoviebox.org',
+    'https://h5-api.aoneroom.com',
+    'https://netnaija.film',
+    'https://movieboxhd.net'
+  ];
+
   var BOOTSTRAP_FALLBACK_URL =
     'https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1';
 
@@ -293,6 +303,7 @@
   var bearerToken = '';
   var bootstrapPromise = null;
   var activeHostIndex = 0;
+  var activeH5HostIndex = 0;
 
   function randomHex(len) {
     var chars = '0123456789abcdef';
@@ -884,6 +895,13 @@
                 relativeEpisode: episode
               };
             }
+            // If the requested episode already exceeds priorCount (continuous numbering), keep it as-is
+            if (episode >= firstEpNum || (priorCount > 0 && episode > priorCount)) {
+              return {
+                absoluteEpisode: episode,
+                relativeEpisode: priorCount > 0 ? Math.max(1, episode - priorCount) : episode
+              };
+            }
             // Fallback for minor season boundary discrepancies (e.g. Cinemeta vs TMDB)
             return resolveAbsoluteFromCinemeta(imdbId, season, episode, d.cinemetaVideos).then(function (cm) {
               if (cm && cm.title) {
@@ -904,8 +922,8 @@
           if (episode >= 1 && episode <= episodes.length) {
             return { absoluteEpisode: priorCount + episode, relativeEpisode: episode };
           }
-          if (priorCount > 0 && episode > priorCount && episode <= priorCount + episodes.length) {
-            return { absoluteEpisode: episode, relativeEpisode: episode - priorCount };
+          if (priorCount > 0 && episode > priorCount) {
+            return { absoluteEpisode: episode, relativeEpisode: Math.max(1, episode - priorCount) };
           }
           return { absoluteEpisode: priorCount + episode, relativeEpisode: episode };
         }
@@ -1178,22 +1196,110 @@
     return null;
   }
 
-  function buildMediaHeaders(url, signCookie, signHeaderKey) {
+  function buildMediaHeaders(url, signCookie, signHeaderKey, mediaReferer, mediaOrigin) {
     var id = getSessionIdentity();
     var isAdaptive = /\.(mpd|m3u8)(?:$|[?#])/i.test(String(url || ''));
     var headers = {
-      'User-Agent': isAdaptive
-        ? 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36'
+      'User-Agent': (isAdaptive || mediaReferer)
+        ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
         : id.userAgent,
       'Accept': '*/*'
     };
-    if (isAdaptive) {
+    if (mediaReferer) {
+      headers.Referer = mediaReferer;
+      if (mediaOrigin) headers.Origin = mediaOrigin;
+    } else if (isAdaptive) {
       headers.Referer = DASH_STREAM_REFERER;
     }
     if (signCookie) {
       headers[signHeaderKey || 'Cookie'] = signCookie;
     }
     return headers;
+  }
+
+  function extractDetailPath(subjectData) {
+    if (!subjectData) return '';
+    if (subjectData.detailPath) return String(subjectData.detailPath).trim();
+    var detailUrl = String(subjectData.detailUrl || '').split('?')[0].replace(/\/+$/, '');
+    if (!detailUrl) return '';
+    var idx = detailUrl.lastIndexOf('/');
+    return idx === -1 ? detailUrl : detailUrl.slice(idx + 1);
+  }
+
+  function fetchH5Play(subjectId, season, episode, detailPath) {
+    if (!detailPath) return Promise.resolve(null);
+
+    function attemptH5(allowRefresh) {
+      return ensureSession(false).then(function (tok) {
+        if (!tok) return null;
+        var hostCount = Math.min(MAX_HOST_ATTEMPTS, H5_HOST_POOL.length);
+        var attemptIdx = 0;
+
+        function tryNextHost() {
+          if (attemptIdx >= hostCount) return Promise.resolve(null);
+          var offset = (activeH5HostIndex + attemptIdx) % H5_HOST_POOL.length;
+          var host = H5_HOST_POOL[offset];
+          attemptIdx++;
+
+          var playUrl = host + '/wefeed-h5api-bff/subject/play?subjectId=' + encodeURIComponent(subjectId) +
+            '&se=' + encodeURIComponent(season) +
+            '&ep=' + encodeURIComponent(episode) +
+            '&detailPath=' + encodeURIComponent(detailPath) +
+            '&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
+          var referer = host + '/movies/' + detailPath + '?id=' + encodeURIComponent(subjectId) + '&type=/movie/detail&lang=en';
+
+          return fetchWithTimeout(playUrl, {
+            method: 'GET',
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+              'Referer': referer,
+              'Accept': 'application/json',
+              'x-client-info': '{"timezone":"Asia/Kolkata"}',
+              'x-request-lang': 'en',
+              'x-vip-restrict': '0',
+              'x-no-high-risk-restrict': '0',
+              'x-source': 'moviebox',
+              'Authorization': 'Bearer ' + bearerToken
+            }
+          }, REQUEST_TIMEOUT_MS).then(function (res) {
+            if (!res) return tryNextHost();
+            if (res.status === 401 && allowRefresh) {
+              return ensureSession(true).then(function () { return attemptH5(false); });
+            }
+            if (!res.ok) return tryNextHost();
+            return res.text().then(function (text) {
+              var parsed;
+              try {
+                parsed = JSON.parse(text);
+              } catch (e) {
+                return tryNextHost();
+              }
+              if (!parsed || typeof parsed !== 'object') return tryNextHost();
+              if (typeof parsed.code === 'number' && parsed.code !== 0) {
+                if (/token|auth|login/i.test(String(parsed.message || '')) && allowRefresh) {
+                  return ensureSession(true).then(function () { return attemptH5(false); });
+                }
+                return tryNextHost();
+              }
+              activeH5HostIndex = offset;
+              var data = parsed.data || {};
+              return {
+                streams: Array.isArray(data.streams) ? data.streams : [],
+                dash: Array.isArray(data.dash) ? data.dash : [],
+                captions: Array.isArray(data.captions) ? data.captions : [],
+                mediaHost: host
+              };
+            });
+          }).catch(function () {
+            return tryNextHost();
+          });
+        }
+
+        return tryNextHost();
+      });
+    }
+
+    return attemptH5(true);
   }
 
   /* =========================================================================
@@ -1254,6 +1360,7 @@
 
     var rpPath = '/wefeed-mobile-bff/subject-api/resource-position/v2?subjectId=' + encodeURIComponent(subjectId) +
       '&resourceId=' + encodeURIComponent(item.resourceId) +
+      (item.postId ? '&postId=' + encodeURIComponent(item.postId) : '') +
       '&failUrl=' + encodeURIComponent(item.resourceLink || '') +
       '&failCode=404&resourceNum=0&isVip=true';
 
@@ -1356,100 +1463,159 @@
     });
   }
 
+  function parsePlayStreamResolution(resStr, url, fallbackRes) {
+    var nums = String(resStr || '').split(',').map(parseQualityNumber).filter(function (n) { return n > 0; });
+    var topRes = nums.length ? Math.max.apply(null, nums) : (fallbackRes || 0);
+    var lowCapMatch = String(url || '').match(/\/low\/(\d{3,4})p\//i);
+    if (lowCapMatch) {
+      var lowCap = parseInt(lowCapMatch[1], 10);
+      if (lowCap > 0) topRes = topRes ? Math.min(topRes, lowCap) : lowCap;
+    }
+    return topRes;
+  }
+
+  function appendPlayStreamEntries(rawEntries, list, mediaReferer, mediaOrigin, inlineCaptions, forceDash) {
+    var firstId = null;
+    if (!Array.isArray(list)) return firstId;
+    list.forEach(function (st) {
+      if (!st || st.vipLocked) return;
+      var rawUrl = st.url || st.playUrl || st.resourceLink || '';
+      var signCookie = st.signCookie || null;
+      var finalUrl = forceDash ? (extractPolicyResource(signCookie) || rawUrl) : rawUrl;
+      if (!finalUrl || isPlaceholderStream(finalUrl)) {
+        finalUrl = extractPolicyResource(signCookie);
+      }
+      if (!finalUrl || isPlaceholderStream(finalUrl)) return;
+      if (!firstId && st.id) firstId = String(st.id);
+
+      var formatType = forceDash ? 'DASH' : getFormatType(finalUrl, st.format);
+      rawEntries.push({
+        id: st.id ? String(st.id) : null,
+        url: finalUrl,
+        format: formatType,
+        resNum: parsePlayStreamResolution(st.resolutions || st.resolution, finalUrl, 0),
+        sizeBytes: Number(st.size || 0),
+        signCookie: signCookie,
+        signHeaderKey: st.signHeaderKey || st.sign_header_key || 'Cookie',
+        mediaReferer: mediaReferer || '',
+        mediaOrigin: mediaOrigin || '',
+        isPreview: isPreviewStream(finalUrl),
+        inlineCaptions: Array.isArray(inlineCaptions) ? inlineCaptions : []
+      });
+    });
+    return firstId;
+  }
+
   function extractDubStreams(dubItem, season, episode, details, primarySubjectData, displaySeason, displayEpisode) {
     var sid = dubItem.id;
     var dispSe = displaySeason !== undefined ? displaySeason : season;
     var dispEp = displayEpisode !== undefined ? displayEpisode : episode;
-    var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
-      '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
 
-    return Promise.all([
-      movieBoxRequest('GET', playPath).catch(function () { return null; }),
-      fetchResourcesForSubject(sid, season, episode).catch(function () { return []; })
-    ]).then(function (pair) {
-      var playRes = pair[0];
-      var resourceItems = pair[1];
-      var playData = playRes && playRes.data;
-      var playStreams = (playData && Array.isArray(playData.streams)) ? playData.streams : [];
+    var dubDetailPromise = (primarySubjectData && String(sid) === String(primarySubjectData.subjectId))
+      ? Promise.resolve(primarySubjectData)
+      : movieBoxRequest('GET', '/wefeed-mobile-bff/subject-api/get?subjectId=' + encodeURIComponent(sid))
+          .then(function (r) { return r && r.data; })
+          .catch(function () { return null; });
 
+    return dubDetailPromise.then(function (dubData) {
+      var detailPath = extractDetailPath(dubData);
+      return fetchH5Play(sid, season, episode, detailPath).catch(function () { return null; });
+    }).then(function (h5Res) {
       var rawEntries = [];
       var captionResourceId = null;
 
-      // 1. Resource items (usually direct full MP4s in 480p/720p/1080p/2160p)
-      resourceItems.forEach(function (item) {
-        var link = item.resourceLink || item.downloadUrl || item.url;
-        if (!link || isPlaceholderStream(link)) return;
-        if (!captionResourceId && item.resourceId) captionResourceId = String(item.resourceId);
-        rawEntries.push({
-          id: item.resourceId ? String(item.resourceId) : null,
-          url: link,
-          format: getFormatType(link, item.format),
-          resNum: parseQualityNumber(item.resolution),
-          sizeBytes: Number(item.size || 0),
-          signCookie: null,
-          signHeaderKey: 'Cookie',
-          isPreview: isPreviewStream(link),
-          inlineCaptions: Array.isArray(item.extCaptions) ? item.extCaptions : []
-        });
-      });
+      if (h5Res) {
+        var cdnHost = (!h5Res.mediaHost || /aoneroom\.com/i.test(h5Res.mediaHost))
+          ? 'https://123moviesfree.club'
+          : h5Res.mediaHost;
+        var mediaReferer = cdnHost + '/';
+        var mediaOrigin = cdnHost;
+        captionResourceId = appendPlayStreamEntries(rawEntries, h5Res.streams, mediaReferer, mediaOrigin, h5Res.captions, false);
 
-      // 2. play-info/v2 streams (MP4 or DASH with Edge-Cache/CloudFront policy)
-      playStreams.forEach(function (st) {
-        if (!st) return;
-        if (!captionResourceId && st.id) captionResourceId = String(st.id);
-        var rawUrl = st.url || st.playUrl || st.resourceLink || '';
-        var signCookie = st.signCookie || null;
-        var finalUrl = rawUrl;
-        if (!finalUrl || isPlaceholderStream(finalUrl)) {
-          finalUrl = extractPolicyResource(signCookie);
+        // Use H5 DASH only if H5 gave no direct MP4s
+        if (rawEntries.length === 0) {
+          var dashCapId = appendPlayStreamEntries(rawEntries, h5Res.dash, mediaReferer, mediaOrigin, h5Res.captions, true);
+          if (!captionResourceId && dashCapId) captionResourceId = dashCapId;
         }
-        if (!finalUrl || isPlaceholderStream(finalUrl)) return;
 
-        var formatType = getFormatType(finalUrl, st.format);
-        var resStr = String(st.resolutions || st.resolution || '');
-        var resNums = resStr.split(',').map(parseQualityNumber).filter(function (n) { return n > 0; });
-        var topRes = resNums.length ? Math.max.apply(null, resNums) : 0;
-
-        rawEntries.push({
-          id: st.id ? String(st.id) : null,
-          url: finalUrl,
-          format: formatType,
-          resNum: topRes,
-          sizeBytes: Number(st.size || 0),
-          signCookie: signCookie,
-          signHeaderKey: st.signHeaderKey || st.sign_header_key || 'Cookie',
-          isPreview: isPreviewStream(finalUrl),
-          inlineCaptions: []
-        });
-      });
-
-      // 3. Fallback to resourceDetectors on primary subject
-      if (rawEntries.length === 0 && primarySubjectData && String(sid) === String(primarySubjectData.subjectId)) {
-        var detectors = primarySubjectData.resourceDetectors;
-        if (Array.isArray(detectors)) {
-          detectors.forEach(function (det) {
-            if (!det || !Array.isArray(det.resolutionList)) return;
-            det.resolutionList.forEach(function (video) {
-              var link = video.resourceLink || video.downloadUrl;
-              if (!link || isPlaceholderStream(link)) return;
-              if ((season > 0 || episode > 0) && (Number(video.se || 0) !== season || Number(video.ep || 0) !== episode)) return;
-              if (!captionResourceId && video.resourceId) captionResourceId = String(video.resourceId);
-              rawEntries.push({
-                id: video.resourceId ? String(video.resourceId) : null,
-                url: link,
-                format: getFormatType(link),
-                resNum: parseQualityNumber(video.resolution),
-                sizeBytes: Number(video.size || 0),
-                signCookie: null,
-                signHeaderKey: 'Cookie',
-                isPreview: isPreviewStream(link),
-                inlineCaptions: Array.isArray(video.extCaptions) ? video.extCaptions : []
-              });
-            });
-          });
+        // Skip slow mobile fallback if H5 gave full streams or cleanly reported no streams for this episode
+        if ((h5Res.streams.length === 0 && h5Res.dash.length === 0) ||
+            rawEntries.some(function (entry) { return !entry.isPreview; })) {
+          return { rawEntries: rawEntries, captionResourceId: captionResourceId };
         }
       }
 
+      // Fallback to mobile BFF play-info/v2 + resource endpoints only if H5 failed, was VIP-locked/preview-only, or detailPath was missing
+      var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
+        '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
+
+      return Promise.all([
+        movieBoxRequest('GET', playPath).catch(function () { return null; }),
+        fetchResourcesForSubject(sid, season, episode).catch(function () { return []; })
+      ]).then(function (pair) {
+        var playRes = pair[0];
+        var resourceItems = pair[1];
+        var playData = playRes && playRes.data;
+        var playStreams = (playData && Array.isArray(playData.streams)) ? playData.streams : [];
+
+        // 1. Resource items (direct full MP4s)
+        resourceItems.forEach(function (item) {
+          var link = item.resourceLink || item.downloadUrl || item.url;
+          if (!link || isPlaceholderStream(link)) return;
+          if (!captionResourceId && item.resourceId) captionResourceId = String(item.resourceId);
+          rawEntries.push({
+            id: item.resourceId ? String(item.resourceId) : null,
+            url: link,
+            format: getFormatType(link, item.format),
+            resNum: parseQualityNumber(item.resolution),
+            sizeBytes: Number(item.size || 0),
+            signCookie: null,
+            signHeaderKey: 'Cookie',
+            mediaReferer: '',
+            mediaOrigin: '',
+            isPreview: isPreviewStream(link),
+            inlineCaptions: Array.isArray(item.extCaptions) ? item.extCaptions : []
+          });
+        });
+
+        // 2. play-info/v2 streams (MP4 or DASH with Edge-Cache/CloudFront policy)
+        var mobCapId = appendPlayStreamEntries(rawEntries, playStreams, '', '', [], false);
+        if (!captionResourceId && mobCapId) captionResourceId = mobCapId;
+
+        // 3. Fallback to resourceDetectors on primary subject
+        if (rawEntries.length === 0 && primarySubjectData && String(sid) === String(primarySubjectData.subjectId)) {
+          var detectors = primarySubjectData.resourceDetectors;
+          if (Array.isArray(detectors)) {
+            detectors.forEach(function (det) {
+              if (!det || !Array.isArray(det.resolutionList)) return;
+              det.resolutionList.forEach(function (video) {
+                var link = video.resourceLink || video.downloadUrl;
+                if (!link || isPlaceholderStream(link)) return;
+                if ((season > 0 || episode > 0) && (Number(video.se || 0) !== season || Number(video.ep || 0) !== episode)) return;
+                if (!captionResourceId && video.resourceId) captionResourceId = String(video.resourceId);
+                rawEntries.push({
+                  id: video.resourceId ? String(video.resourceId) : null,
+                  url: link,
+                  format: getFormatType(link),
+                  resNum: parseQualityNumber(video.resolution),
+                  sizeBytes: Number(video.size || 0),
+                  signCookie: null,
+                  signHeaderKey: 'Cookie',
+                  mediaReferer: '',
+                  mediaOrigin: '',
+                  isPreview: isPreviewStream(link),
+                  inlineCaptions: Array.isArray(video.extCaptions) ? video.extCaptions : []
+                });
+              });
+            });
+          }
+        }
+
+        return { rawEntries: rawEntries, captionResourceId: captionResourceId };
+      });
+    }).then(function (resolved) {
+      var rawEntries = resolved.rawEntries;
+      var captionResourceId = resolved.captionResourceId;
       if (rawEntries.length === 0) return [];
 
       // Drop short preview streams if any full stream exists
@@ -1500,7 +1666,7 @@
             format: entry.format.toLowerCase(),
             provider: 'moviebox',
             language: audioMeta.code,
-            headers: buildMediaHeaders(entry.url, entry.signCookie, entry.signHeaderKey),
+            headers: buildMediaHeaders(entry.url, entry.signCookie, entry.signHeaderKey, entry.mediaReferer, entry.mediaOrigin),
             subtitles: mergedSubs,
             _resNum: entry.resNum,
             _sizeBytes: entry.sizeBytes,

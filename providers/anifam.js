@@ -318,13 +318,20 @@
                 seasonName: seasonName
               };
             }
+            if (episode >= firstEpNum || (priorCount > 0 && episode > priorCount)) {
+              return {
+                absoluteEpisode: episode,
+                relativeEpisode: priorCount > 0 ? Math.max(1, episode - priorCount) : episode,
+                seasonName: seasonName
+              };
+            }
           }
 
           if (episode >= 1 && episode <= episodes.length) {
             return { absoluteEpisode: priorCount + episode, relativeEpisode: episode, seasonName: seasonName };
           }
-          if (priorCount > 0 && episode > priorCount && episode <= priorCount + episodes.length) {
-            return { absoluteEpisode: episode, relativeEpisode: episode - priorCount, seasonName: seasonName };
+          if (priorCount > 0 && episode > priorCount) {
+            return { absoluteEpisode: episode, relativeEpisode: Math.max(1, episode - priorCount), seasonName: seasonName };
           }
           return { absoluteEpisode: priorCount + episode, relativeEpisode: episode, seasonName: seasonName };
         }
