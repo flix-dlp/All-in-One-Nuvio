@@ -2,7 +2,7 @@
 
 Official Community Scraper & Provider Repository for **[Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile)** (Android / iOS / TV).
 
-Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Multi-OTT Adaptive HLS), **Bingr** (Multi-Source Streaming), **MovieBox** (4K/1080p Direct MP4 & DASH), and **AniFam** (1080p Sub & Dub Anime HLS) with full **Multi-Audio (Hindi, English, Tamil, Telugu, Japanese, etc.)** in up to 4K, 1080p, 720p, and 480p.
+Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Multi-OTT Adaptive HLS), **Bingr** (Multi-Source Streaming), **MovieBox** (4K/1080p Direct MP4 & DASH), **AniFam** (1080p Sub & Dub Anime HLS), **RiveStream** (Multi-Server 4K/1080p HLS & MP4), and **Streamrip** (Direct R2 & Drive 4K/1080p MKV Downloads) with full **Multi-Audio (Hindi, English, Tamil, Telugu, Japanese, etc.)** in up to 4K, 1080p, 720p, and 480p.
 
 ---
 
@@ -19,7 +19,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 
 ---
 
-## 📦 Included Providers (v1.8.3)
+## 📦 Included Providers (v1.9.0)
 
 | Provider | ID | Description | Audio / Quality |
 | :--- | :--- | :--- | :--- |
@@ -28,6 +28,8 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 | **⚡ Bingr Multi-Source** | `bingr` | Aggregated streams from Vidbolt, Punkflix, Flikhub, Filmu | Multi-Audio & Subtitles (1080p, 720p) |
 | **🎬 MovieBox Streams** | `moviebox` | Direct MovieBox MP4 & DASH streams for movies, series & anime | Multi-Audio & Subtitles (4K, 1080p, 720p, 480p) |
 | **⛩️ AniFam Anime** | `anifam` | Direct AniFam adaptive HLS streams for anime series & movies | Japanese Sub & English Dub (1080p, 720p) |
+| **🌊 RiveStream Multi** | `rivestream` | Multi-server direct HLS & MP4 streams with RezeSubs/provider VTTs | Multi-Audio & Subtitles (4K, 1080p, 720p) |
+| **📦 Streamrip Direct** | `streamrip` | Direct Cloudflare R2 & Drive MKV/MP4 downloads for movies, series & anime | Multi-Audio (4K, 1080p, 720p, 480p) |
 
 ---
 

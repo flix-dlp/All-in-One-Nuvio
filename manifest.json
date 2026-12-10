@@ -1,7 +1,7 @@
 {
   "name": "All-in-One-Nuvio",
-  "version": "1.8.3",
-  "description": "High-speed Bollywood, Hollywood, Anime & TV Series streams with Castle VIP, NetMirror (Net77), Bingr Multi-Source, MovieBox & AniFam - Standalone Zero-Server",
+  "version": "1.9.0",
+  "description": "High-speed Bollywood, Hollywood, Anime & TV Series streams with Castle VIP, NetMirror (Net77), Bingr Multi-Source, MovieBox, AniFam, RiveStream & Streamrip - Standalone Zero-Server",
   "scrapers": [
     {
       "id": "castle",
@@ -52,7 +52,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "Direct MovieBox 4K/1080p MP4 & DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "author": "ModFlix Team",
       "supportedTypes": ["movie", "tv", "anime"],
       "filename": "providers/moviebox.js",
@@ -77,6 +77,36 @@
       "formats": ["m3u8"],
       "logo": "https://anifam.net/favicon.ico",
       "contentLanguage": ["ja", "en", "hi", "de", "es", "fr", "multi"]
+    },
+    {
+      "id": "rivestream",
+      "name": "🌊 RiveStream Multi",
+      "description": "Multi-server aggregator delivering 4K/1080p adaptive HLS & direct MP4 streams with Multi-Audio (Hindi, English, Tamil, Japanese, etc.) and VTT subtitles",
+      "version": "1.9.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["movie", "tv", "anime"],
+      "filename": "providers/rivestream.js",
+      "main": "providers/rivestream.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["m3u8", "mp4"],
+      "logo": "https://www.rivestream.app/favicon.ico",
+      "contentLanguage": ["en", "hi", "ta", "te", "ja", "es", "fr", "multi"]
+    },
+    {
+      "id": "streamrip",
+      "name": "📦 Streamrip Direct",
+      "description": "Direct high-speed Cloudflare R2 & Google Drive 4K/1080p/720p MKV & MP4 movie, TV series, and anime downloads with Multi-Audio",
+      "version": "1.9.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["movie", "tv", "anime"],
+      "filename": "providers/streamrip.js",
+      "main": "providers/streamrip.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["mkv", "mp4"],
+      "logo": "https://streamrip.fun/favicon.ico",
+      "contentLanguage": ["en", "hi", "ta", "te", "ja", "multi"]
     }
   ],
   "providers": [
@@ -129,7 +159,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "Direct MovieBox 4K/1080p MP4 & DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "author": "ModFlix Team",
       "supportedTypes": ["movie", "tv", "anime"],
       "filename": "providers/moviebox.js",
@@ -154,6 +184,36 @@
       "formats": ["m3u8"],
       "logo": "https://anifam.net/favicon.ico",
       "contentLanguage": ["ja", "en", "hi", "de", "es", "fr", "multi"]
+    },
+    {
+      "id": "rivestream",
+      "name": "🌊 RiveStream Multi",
+      "description": "Multi-server aggregator delivering 4K/1080p adaptive HLS & direct MP4 streams with Multi-Audio (Hindi, English, Tamil, Japanese, etc.) and VTT subtitles",
+      "version": "1.9.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["movie", "tv", "anime"],
+      "filename": "providers/rivestream.js",
+      "main": "providers/rivestream.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["m3u8", "mp4"],
+      "logo": "https://www.rivestream.app/favicon.ico",
+      "contentLanguage": ["en", "hi", "ta", "te", "ja", "es", "fr", "multi"]
+    },
+    {
+      "id": "streamrip",
+      "name": "📦 Streamrip Direct",
+      "description": "Direct high-speed Cloudflare R2 & Google Drive 4K/1080p/720p MKV & MP4 movie, TV series, and anime downloads with Multi-Audio",
+      "version": "1.9.0",
+      "author": "ModFlix Team",
+      "supportedTypes": ["movie", "tv", "anime"],
+      "filename": "providers/streamrip.js",
+      "main": "providers/streamrip.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["mkv", "mp4"],
+      "logo": "https://streamrip.fun/favicon.ico",
+      "contentLanguage": ["en", "hi", "ta", "te", "ja", "multi"]
     }
   ]
 }

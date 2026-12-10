@@ -1,6 +1,6 @@
 /**
  * Test script for Nuvio & Euthopiar Provider Plugins
- * Verifies Castle VIP, NetMirror (Net77), Bingr, MovieBox & AniFam Scrapers
+ * Verifies Castle VIP, NetMirror (Net77), Bingr, MovieBox, AniFam, RiveStream & Streamrip Scrapers
  */
 try {
   var dns = require('dns');
@@ -14,10 +14,12 @@ const net77 = require('./providers/net77.js');
 const bingr = require('./providers/bingr.js');
 const moviebox = require('./providers/moviebox.js');
 const anifam = require('./providers/anifam.js');
+const rivestream = require('./providers/rivestream.js');
+const streamrip = require('./providers/streamrip.js');
 
 async function testAll() {
   console.log('====================================================');
-  console.log('🚀 TESTING CASTLE VIP, NET77, BINGR, MOVIEBOX & ANIFAM');
+  console.log('🚀 TESTING CASTLE, NET77, BINGR, MOVIEBOX, ANIFAM, RIVESTREAM & STREAMRIP');
   console.log('====================================================\n');
 
   // 1. Castle VIP
@@ -68,6 +70,29 @@ async function testAll() {
     console.error('❌ MovieBox error:', e.message);
   }
 
+  // 4b. RiveStream & Streamrip (Interstellar - 157336)
+  console.log('\n🧪 [5/6] Testing RiveStream Provider (Interstellar - 157336):');
+  try {
+    const rvStreams = await rivestream.getStreams('157336', 'movie');
+    console.log(`✅ RiveStream returned ${rvStreams ? rvStreams.length : 0} streams (subs=${rvStreams?.[0]?.subtitles?.length || 0}):`);
+    if (rvStreams && rvStreams.length > 0) {
+      rvStreams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.type}) - ${s.url.substring(0, 80)}`));
+    }
+  } catch (e) {
+    console.error('❌ RiveStream error:', e.message);
+  }
+
+  console.log('\n🧪 [6/6] Testing Streamrip Provider (Interstellar - 157336):');
+  try {
+    const srStreams = await streamrip.getStreams('157336', 'movie');
+    console.log(`✅ Streamrip returned ${srStreams ? srStreams.length : 0} streams:`);
+    if (srStreams && srStreams.length > 0) {
+      srStreams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.type}) - ${s.url.substring(0, 80)}`));
+    }
+  } catch (e) {
+    console.error('❌ Streamrip error:', e.message);
+  }
+
   // 5. TV Series test (From S01E01)
   console.log('\n🧪 [TV Series Test] Testing From S01E01 (tt9813792 / 124364):');
   try {
@@ -79,6 +104,14 @@ async function testAll() {
     console.log(`✅ Bingr returned ${bFrom ? bFrom.length : 0} streams for From S01E01`);
     const mbFrom = await moviebox.getStreams('124364', 'tv', 1, 1);
     console.log(`✅ MovieBox returned ${mbFrom ? mbFrom.length : 0} streams for From S01E01`);
+    const rvFrom = await rivestream.getStreams('124364', 'tv', 1, 1);
+    console.log(`✅ RiveStream returned ${rvFrom ? rvFrom.length : 0} streams for From S01E01`);
+    const srFrom = await streamrip.getStreams('124364', 'tv', 1, 1);
+    console.log(`✅ Streamrip returned ${srFrom ? srFrom.length : 0} streams for From S01E01`);
+    const rvUser = await rivestream.getStreams('73223', 'tv', 2, 10);
+    console.log(`✅ RiveStream returned ${rvUser ? rvUser.length : 0} streams for TMDB 73223 S02E10`);
+    const srUser = await streamrip.getStreams('73223', 'tv', 2, 10);
+    console.log(`✅ Streamrip returned ${srUser ? srUser.length : 0} streams for TMDB 73223 S02E10`);
   } catch (e) {
     console.error('❌ TV Series test error:', e.message);
   }
@@ -115,6 +148,16 @@ async function testAll() {
     console.log(`✅ AniFam Anime S23E25 returned ${afAnimeS23 ? afAnimeS23.length : 0} streams`);
     if (afAnimeS23 && afAnimeS23.length > 0) {
       console.log(`   Sample: ${afAnimeS23[0].name} (${afAnimeS23[0].quality}) - ${afAnimeS23[0].url.substring(0, 80)}`);
+    }
+    const rvAnime = await rivestream.getStreams('37854', 'tv', 1, 1);
+    console.log(`✅ RiveStream Anime S01E01 returned ${rvAnime ? rvAnime.length : 0} streams`);
+    if (rvAnime && rvAnime.length > 0) {
+      console.log(`   Sample: ${rvAnime[0].name} (${rvAnime[0].quality}) - ${rvAnime[0].url.substring(0, 80)}`);
+    }
+    const srAnime = await streamrip.getStreams('37854', 'tv', 1, 1);
+    console.log(`✅ Streamrip Anime S01E01 returned ${srAnime ? srAnime.length : 0} streams`);
+    if (srAnime && srAnime.length > 0) {
+      console.log(`   Sample: ${srAnime[0].name} (${srAnime[0].quality}) - ${srAnime[0].url.substring(0, 80)}`);
     }
   } catch (e) {
     console.error('❌ Anime test error:', e.message);
