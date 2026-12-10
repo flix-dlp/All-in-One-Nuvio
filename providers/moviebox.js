@@ -15,22 +15,20 @@
 
   var HOST_POOL = [
     'https://api6.aoneroom.com',
-    'https://api5.aoneroom.com',
-    'https://api4.aoneroom.com',
     'https://api4sg.aoneroom.com',
+    'https://api5.aoneroom.com',
     'https://api3.aoneroom.com',
-    'https://api6sg.aoneroom.com',
+    'https://api4.aoneroom.com',
     'https://api.inmoviebox.com'
   ];
 
   var H5_HOST_POOL = [
     'https://123moviesfree.club',
     'https://movie-box.co',
-    'https://movieboxonline.net',
+    'https://movieboxhd.net',
     'https://themoviebox.org',
-    'https://h5-api.aoneroom.com',
     'https://netnaija.film',
-    'https://movieboxhd.net'
+    'https://h5-api.aoneroom.com'
   ];
 
   var BOOTSTRAP_FALLBACK_URL =
@@ -673,27 +671,49 @@
     });
   }
 
+  function raceSuccess(promises) {
+    if (!promises || promises.length === 0) {
+      return Promise.reject(new Error('All attempts failed'));
+    }
+    return new Promise(function (resolve, reject) {
+      var remaining = promises.length;
+      var settled = false;
+      var lastErr = null;
+      promises.forEach(function (p) {
+        Promise.resolve(p).then(function (val) {
+          if (!settled && val) {
+            settled = true;
+            resolve(val);
+          } else {
+            remaining--;
+            if (!settled && remaining === 0) {
+              reject(lastErr || new Error('All attempts failed'));
+            }
+          }
+        }, function (err) {
+          lastErr = err;
+          remaining--;
+          if (!settled && remaining === 0) {
+            reject(lastErr || new Error('All attempts failed'));
+          }
+        });
+      });
+    });
+  }
+
   function resolveImdbToTmdb(imdbId, mediaType) {
     var isTv = /^(tv|series|show|anime|tvshow|tv_show)$/i.test(String(mediaType || ''));
-    var idx = 0;
-
-    function tryNextKey() {
-      if (idx >= TMDB_KEYS.length) return Promise.resolve(null);
-      var key = TMDB_KEYS[idx++];
-      var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(imdbId) +
-        '?api_key=' + encodeURIComponent(key) + '&external_source=imdb_id';
-      return fetchJsonSafe(url).then(function (data) {
+    return fetchTmdbPath('/find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id')
+      .then(function (data) {
         var rows = isTv ? (data && data.tv_results) : (data && data.movie_results);
         if (rows && rows[0] && rows[0].id) return String(rows[0].id);
         var altRows = isTv ? (data && data.movie_results) : (data && data.tv_results);
         if (altRows && altRows[0] && altRows[0].id) return String(altRows[0].id);
         return null;
-      }).catch(function () {
-        return tryNextKey();
+      })
+      .catch(function () {
+        return null;
       });
-    }
-
-    return tryNextKey();
   }
 
   function parseTmdbPayload(data, mediaType, resolvedId, imdbId) {
@@ -722,17 +742,26 @@
   }
 
   function fetchTmdbPath(tmdbPath) {
-    var idx = 0;
-    function tryTmdbKey() {
+    var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
+    var mirrorUrl = TMDB_MIRROR_URL + tmdbPath + sep + 'language=en-US';
+    var primaryUrl = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(TMDB_KEYS[0]);
+
+    function tryRemainingKeys(idx) {
       if (idx >= TMDB_KEYS.length) {
-        return fetchJsonSafe(TMDB_MIRROR_URL + tmdbPath + (tmdbPath.indexOf('?') === -1 ? '?' : '&') + 'language=en-US');
+        return Promise.reject(new Error('All TMDB endpoints failed'));
       }
-      var key = TMDB_KEYS[idx++];
-      var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
-      var url = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(key);
-      return fetchJsonSafe(url).catch(function () { return tryTmdbKey(); });
+      var url = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(TMDB_KEYS[idx]);
+      return fetchJsonSafe(url).catch(function () {
+        return tryRemainingKeys(idx + 1);
+      });
     }
-    return tryTmdbKey();
+
+    return raceSuccess([
+      fetchJsonSafe(mirrorUrl),
+      fetchJsonSafe(primaryUrl)
+    ]).catch(function () {
+      return tryRemainingKeys(1);
+    });
   }
 
   function fetchTmdbDetails(id, mediaType, extraArgs) {
@@ -1506,10 +1535,52 @@
     return firstId;
   }
 
+  function isOpenCdnUrl(url) {
+    return /^https?:\/\/bcdn\d*\.hakunaymatata\.com\//i.test(String(url || ''));
+  }
+
+  function appendResourceEntries(rawEntries, items, season, episode) {
+    var firstId = null;
+    if (!Array.isArray(items)) return firstId;
+    var filterEp = season > 0 || episode > 0;
+    items.forEach(function (item) {
+      if (!item) return;
+      var link = item.resourceLink || item.downloadUrl || item.url;
+      if (!link || isPlaceholderStream(link)) return;
+      if (filterEp && item.se !== undefined && (Number(item.se || 0) !== season || Number(item.ep || 0) !== episode)) {
+        return;
+      }
+      if (!firstId && item.resourceId) firstId = String(item.resourceId);
+      rawEntries.push({
+        id: item.resourceId ? String(item.resourceId) : null,
+        url: link,
+        format: getFormatType(link, item.format),
+        resNum: parseQualityNumber(item.resolution),
+        sizeBytes: Number(item.size || 0),
+        signCookie: null,
+        signHeaderKey: 'Cookie',
+        mediaReferer: '',
+        mediaOrigin: '',
+        isPreview: isPreviewStream(link),
+        inlineCaptions: Array.isArray(item.extCaptions) ? item.extCaptions : []
+      });
+    });
+    return firstId;
+  }
+
   function extractDubStreams(dubItem, season, episode, details, primarySubjectData, displaySeason, displayEpisode) {
     var sid = dubItem.id;
     var dispSe = displaySeason !== undefined ? displaySeason : season;
     var dispEp = displayEpisode !== undefined ? displayEpisode : episode;
+    var isMovie = season === 0 && episode === 0;
+    var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
+      '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
+    var quickResourcePath = isMovie
+      ? '/wefeed-mobile-bff/subject-api/resource?subjectId=' + encodeURIComponent(sid) + '&page=1&perPage=10'
+      : '/wefeed-mobile-bff/subject-api/resource/v2?subjectId=' + encodeURIComponent(sid) +
+          '&page=1&perPage=20&all=0&startPosition=1&endPosition=1&pagerMode=2&resolution=0' +
+          '&se=' + encodeURIComponent(season) + '&epFrom=' + encodeURIComponent(episode) +
+          '&epTo=' + encodeURIComponent(episode) + '&isVip=true';
 
     var dubDetailPromise = (primarySubjectData && String(sid) === String(primarySubjectData.subjectId))
       ? Promise.resolve(primarySubjectData)
@@ -1517,10 +1588,23 @@
           .then(function (r) { return r && r.data; })
           .catch(function () { return null; });
 
-    return dubDetailPromise.then(function (dubData) {
-      var detailPath = extractDetailPath(dubData);
-      return fetchH5Play(sid, season, episode, detailPath).catch(function () { return null; });
-    }).then(function (h5Res) {
+    // Query lightweight Mobile play-info/v2 & base resource in parallel with H5 so open-CDN (headerless/ExoPlayer-safe)
+    // direct MP4 fallback streams remain available alongside high-res H5 links.
+    var h5AndMobPromise = Promise.all([
+      dubDetailPromise.then(function (dubData) {
+        var detailPath = extractDetailPath(dubData);
+        return fetchH5Play(sid, season, episode, detailPath).catch(function () { return null; });
+      }),
+      movieBoxRequest('GET', playPath).catch(function () { return null; }),
+      movieBoxRequest('GET', quickResourcePath)
+        .then(function (r) { return (r && r.data && r.data.list) || []; })
+        .catch(function () { return []; })
+    ]);
+
+    return h5AndMobPromise.then(function (triple) {
+      var h5Res = triple[0];
+      var playRes = triple[1];
+      var quickResourceItems = triple[2];
       var rawEntries = [];
       var captionResourceId = null;
 
@@ -1529,90 +1613,54 @@
           ? 'https://123moviesfree.club'
           : h5Res.mediaHost;
         var mediaReferer = cdnHost + '/';
-        var mediaOrigin = cdnHost;
-        captionResourceId = appendPlayStreamEntries(rawEntries, h5Res.streams, mediaReferer, mediaOrigin, h5Res.captions, false);
+        captionResourceId = appendPlayStreamEntries(rawEntries, h5Res.streams, mediaReferer, '', h5Res.captions, false);
 
         // Use H5 DASH only if H5 gave no direct MP4s
         if (rawEntries.length === 0) {
-          var dashCapId = appendPlayStreamEntries(rawEntries, h5Res.dash, mediaReferer, mediaOrigin, h5Res.captions, true);
+          var dashCapId = appendPlayStreamEntries(rawEntries, h5Res.dash, mediaReferer, cdnHost, h5Res.captions, true);
           if (!captionResourceId && dashCapId) captionResourceId = dashCapId;
-        }
-
-        // Skip slow mobile fallback if H5 gave full streams or cleanly reported no streams for this episode
-        if ((h5Res.streams.length === 0 && h5Res.dash.length === 0) ||
-            rawEntries.some(function (entry) { return !entry.isPreview; })) {
-          return { rawEntries: rawEntries, captionResourceId: captionResourceId };
         }
       }
 
-      // Fallback to mobile BFF play-info/v2 + resource endpoints only if H5 failed, was VIP-locked/preview-only, or detailPath was missing
-      var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
-        '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
+      var hasFullH5 = h5Res && (
+        (h5Res.streams.length === 0 && h5Res.dash.length === 0) ||
+        rawEntries.some(function (entry) { return !entry.isPreview; })
+      );
 
-      return Promise.all([
-        movieBoxRequest('GET', playPath).catch(function () { return null; }),
-        fetchResourcesForSubject(sid, season, episode).catch(function () { return []; })
-      ]).then(function (pair) {
-        var playRes = pair[0];
-        var resourceItems = pair[1];
-        var playData = playRes && playRes.data;
-        var playStreams = (playData && Array.isArray(playData.streams)) ? playData.streams : [];
+      var playData = playRes && playRes.data;
+      var playStreams = (playData && Array.isArray(playData.streams)) ? playData.streams : [];
+      var mobCapId = appendPlayStreamEntries(rawEntries, playStreams, '', '', [], false);
+      if (!captionResourceId && mobCapId) captionResourceId = mobCapId;
 
-        // 1. Resource items (direct full MP4s)
-        resourceItems.forEach(function (item) {
-          var link = item.resourceLink || item.downloadUrl || item.url;
-          if (!link || isPlaceholderStream(link)) return;
-          if (!captionResourceId && item.resourceId) captionResourceId = String(item.resourceId);
-          rawEntries.push({
-            id: item.resourceId ? String(item.resourceId) : null,
-            url: link,
-            format: getFormatType(link, item.format),
-            resNum: parseQualityNumber(item.resolution),
-            sizeBytes: Number(item.size || 0),
-            signCookie: null,
-            signHeaderKey: 'Cookie',
-            mediaReferer: '',
-            mediaOrigin: '',
-            isPreview: isPreviewStream(link),
-            inlineCaptions: Array.isArray(item.extCaptions) ? item.extCaptions : []
-          });
-        });
+      var quickResCapId = appendResourceEntries(rawEntries, quickResourceItems, season, episode);
+      if (!captionResourceId && quickResCapId) captionResourceId = quickResCapId;
 
-        // 2. play-info/v2 streams (MP4 or DASH with Edge-Cache/CloudFront policy)
-        var mobCapId = appendPlayStreamEntries(rawEntries, playStreams, '', '', [], false);
-        if (!captionResourceId && mobCapId) captionResourceId = mobCapId;
-
-        // 3. Fallback to resourceDetectors on primary subject
-        if (rawEntries.length === 0 && primarySubjectData && String(sid) === String(primarySubjectData.subjectId)) {
-          var detectors = primarySubjectData.resourceDetectors;
-          if (Array.isArray(detectors)) {
-            detectors.forEach(function (det) {
-              if (!det || !Array.isArray(det.resolutionList)) return;
-              det.resolutionList.forEach(function (video) {
-                var link = video.resourceLink || video.downloadUrl;
-                if (!link || isPlaceholderStream(link)) return;
-                if ((season > 0 || episode > 0) && (Number(video.se || 0) !== season || Number(video.ep || 0) !== episode)) return;
-                if (!captionResourceId && video.resourceId) captionResourceId = String(video.resourceId);
-                rawEntries.push({
-                  id: video.resourceId ? String(video.resourceId) : null,
-                  url: link,
-                  format: getFormatType(link),
-                  resNum: parseQualityNumber(video.resolution),
-                  sizeBytes: Number(video.size || 0),
-                  signCookie: null,
-                  signHeaderKey: 'Cookie',
-                  mediaReferer: '',
-                  mediaOrigin: '',
-                  isPreview: isPreviewStream(link),
-                  inlineCaptions: Array.isArray(video.extCaptions) ? video.extCaptions : []
-                });
-              });
-            });
-          }
-        }
-
+      // Skip expensive multi-tier resource/v2 + resource-position/v2 recovery if H5 or lightweight calls already succeeded,
+      // or if H5 cleanly reported 0 streams for this episode.
+      if (hasFullH5 || rawEntries.some(function (entry) { return !entry.isPreview && entry.format !== 'DASH'; })) {
         return { rawEntries: rawEntries, captionResourceId: captionResourceId };
-      });
+      }
+
+      // Full resource recovery only when H5 failed or was preview/empty
+      return (isMovie ? Promise.resolve([]) : fetchResourcesForSubject(sid, season, episode).catch(function () { return []; }))
+        .then(function (resourceItems) {
+          var resCapId = appendResourceEntries(rawEntries, resourceItems, season, episode);
+          if (!captionResourceId && resCapId) captionResourceId = resCapId;
+
+          // Fallback to resourceDetectors on primary subject
+          if (rawEntries.length === 0 && primarySubjectData && String(sid) === String(primarySubjectData.subjectId)) {
+            var detectors = primarySubjectData.resourceDetectors;
+            if (Array.isArray(detectors)) {
+              detectors.forEach(function (det) {
+                if (!det || !Array.isArray(det.resolutionList)) return;
+                var detCapId = appendResourceEntries(rawEntries, det.resolutionList, season, episode);
+                if (!captionResourceId && detCapId) captionResourceId = detCapId;
+              });
+            }
+          }
+
+          return { rawEntries: rawEntries, captionResourceId: captionResourceId };
+        });
     }).then(function (resolved) {
       var rawEntries = resolved.rawEntries;
       var captionResourceId = resolved.captionResourceId;
@@ -1645,9 +1693,19 @@
         });
 
         var seenUrls = {};
+        var resNeedsDirectTag = {};
+        chosenEntries.forEach(function (entry) {
+          if (entry.mediaReferer && entry.resNum > 0) {
+            resNeedsDirectTag[entry.resNum] = true;
+          }
+        });
+
         var formatted = [];
         chosenEntries.forEach(function (entry) {
-          var dedupKey = entry.url.split('?')[0];
+          var isOpenDirect = isOpenCdnUrl(entry.url) && !entry.mediaReferer;
+          var hostGroup = isOpenDirect ? 'open' : (String(entry.url).split('/')[2] || 'cdn');
+          var pathPart = entry.url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+          var dedupKey = hostGroup + ':' + pathPart;
           if (seenUrls[dedupKey]) return;
           seenUrls[dedupKey] = true;
 
@@ -1655,9 +1713,10 @@
           var badge = quality === '4K' ? '4K UHD' : (quality === '1080p' ? '1080p FHD' : (quality === '720p' ? '720p HD' : quality));
           var sizeStr = formatBytes(entry.sizeBytes);
           var sizeDisplay = sizeStr || entry.format;
+          var directTag = (isOpenDirect && resNeedsDirectTag[entry.resNum]) ? ' [Direct]' : '';
 
           formatted.push({
-            name: 'MovieBox | ' + audioMeta.label + ' • ' + badge + (sizeStr ? ' (' + sizeStr + ')' : '') + (entry.isPreview ? ' [Preview]' : ''),
+            name: 'MovieBox | ' + audioMeta.label + ' • ' + badge + (sizeStr ? ' (' + sizeStr + ')' : '') + directTag + (entry.isPreview ? ' [Preview]' : ''),
             title: details.title + titleSuffix + ' [' + audioMeta.label + '] - MovieBox [' + quality + ' | ' + entry.format + ']',
             url: entry.url,
             quality: quality,
@@ -1670,6 +1729,7 @@
             subtitles: mergedSubs,
             _resNum: entry.resNum,
             _sizeBytes: entry.sizeBytes,
+            _langPriority: dubItem.langPriority || 20,
             _isDirect: entry.format !== 'DASH',
             _isPreview: entry.isPreview
           });
@@ -1717,7 +1777,10 @@
     list.sort(function (a, b) {
       return dubPriority(b) - dubPriority(a);
     });
-    return list.slice(0, 8);
+    return list.slice(0, 8).map(function (item) {
+      item.langPriority = dubPriority(item);
+      return item;
+    });
   }
 
   function getStreamLinks(subjectId, season, episode, details, rawTmdbId) {
@@ -1774,12 +1837,14 @@
               if (a._isPreview !== b._isPreview) return a._isPreview ? 1 : -1;
               if (a._resNum !== b._resNum) return b._resNum - a._resNum;
               if (a._isDirect !== b._isDirect) return a._isDirect ? -1 : 1;
+              if ((a._langPriority || 0) !== (b._langPriority || 0)) return (b._langPriority || 0) - (a._langPriority || 0);
               return (b._sizeBytes || 0) - (a._sizeBytes || 0);
             });
 
             return finalStreams.map(function (s) {
               delete s._resNum;
               delete s._sizeBytes;
+              delete s._langPriority;
               delete s._isDirect;
               delete s._isPreview;
               return s;

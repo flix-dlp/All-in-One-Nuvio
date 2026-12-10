@@ -20,9 +20,12 @@
 /* =========================================================================
    CONFIG BLOCK: If site changes domain, update ONLY the URLs in this block.
    ========================================================================= */
-var BASE_URL = 'https://net77.cc';
-var VERIFY_BASE = 'https://net52.cc';
-var VERIFY_URL = VERIFY_BASE + '/verify.php';
+var BASE_URL = 'https://net89.cc';
+var VERIFY_BASE = 'https://net89.cc';
+var VERIFY_FALLBACK_BASES = [
+    'https://net89.cc',
+    'https://net52.cc'
+];
 var DEFAULT_API_BASE = 'https://tv.imgcdn.kim';
 var TMDB_PROXY_URL = 'https://db.wecollege.net/3';
 /* ========================================================================= */
@@ -40,17 +43,19 @@ var OTT_PLATFORMS = [
 ];
 
 var API_DISCOVERY_HOSTS = [
-    'https://mobiledetects.com',
     'https://mobiledetect.app',
     'https://mobidetect.art',
+    'https://mobiledetects.com',
     'https://mobidetect.cc',
     'https://mobidetect.live',
     'https://mobidetect.vip',
     'https://mobidetect.xyz'
 ];
 
+var activeVerifyBase = VERIFY_BASE;
 var cachedCookie = null;
 var cachedCookieExpiry = 0;
+var sessionPromise = null;
 var cachedApiBase = DEFAULT_API_BASE;
 
 function safeFetch(url, options, timeoutMs) {
@@ -82,70 +87,143 @@ function generateUUID() {
     });
 }
 
+function normalizeOrigin(urlStr, fallbackOrigin) {
+    var m = String(urlStr || '').match(/^(https?:\/\/[^\/?#]+)/i);
+    return m ? m[1] : (fallbackOrigin || activeVerifyBase);
+}
+
+function normalizeReferer(urlStr, fallbackOrigin) {
+    return normalizeOrigin(urlStr, fallbackOrigin).replace(/\/+$/, '') + '/';
+}
+
+function resolveRedirectUrl(location, baseUrl) {
+    if (!location) return '';
+    if (/^https?:\/\//i.test(location)) return location;
+    var origin = normalizeOrigin(baseUrl, '');
+    if (!origin) return location;
+    if (location.charAt(0) === '/') return origin + location;
+    return origin + '/' + location;
+}
+
 /**
- * Discovers current live NewTV API base if DEFAULT_API_BASE fails.
+ * Discovers current live NewTV API base concurrently if DEFAULT_API_BASE fails.
  */
 async function refreshApiBase() {
-    for (var i = 0; i < API_DISCOVERY_HOSTS.length; i++) {
-        try {
-            var dUrl = API_DISCOVERY_HOSTS[i] + '/checknewtv.php';
-            var res = await safeFetch(dUrl, {
-                headers: {
-                    'X-Requested-With': 'NetmirrorNewTV v1.0',
-                    'User-Agent': DEFAULT_HEADERS['User-Agent'],
-                    'Accept': 'application/json'
-                }
-            });
-            if (res.ok) {
-                var json = await res.json();
-                if (json.token_hash && typeof atob === 'function') {
-                    cachedApiBase = atob(json.token_hash).replace(/\/+$/, '');
-                    console.log('[Net77] Refreshed active API base: ' + cachedApiBase);
-                    return cachedApiBase;
-                }
+    var probes = API_DISCOVERY_HOSTS.map(function(host) {
+        return safeFetch(host + '/checknewtv.php', {
+            headers: {
+                'X-Requested-With': 'NetmirrorNewTV v1.0',
+                'User-Agent': DEFAULT_HEADERS['User-Agent'],
+                'Accept': 'application/json'
             }
-        } catch (e) {}
+        }, 4000).then(function(res) {
+            if (!res.ok) return null;
+            return res.json().then(function(json) {
+                if (json && json.token_hash && typeof atob === 'function') {
+                    return atob(json.token_hash).replace(/\/+$/, '');
+                }
+                return null;
+            });
+        }).catch(function() {
+            return null;
+        });
+    });
+
+    var results = await Promise.all(probes);
+    for (var i = 0; i < results.length; i++) {
+        if (results[i]) {
+            cachedApiBase = results[i];
+            console.log('[Net77] Refreshed active API base: ' + cachedApiBase);
+            return cachedApiBase;
+        }
     }
     return cachedApiBase;
 }
 
 /**
- * Performs a session handshake with net52.cc to obtain a valid 3-day t_hash_t cookie.
+ * Posts verify handshake to a verify origin, following domain-rotation redirects if needed.
  */
-async function getSessionCookie(forceRefresh) {
-    if (!forceRefresh && cachedCookie && Date.now() < cachedCookieExpiry) {
-        return cachedCookie;
-    }
-
-    try {
-        var uuid = generateUUID();
-        var formBody = 'g-recaptcha-response=' + encodeURIComponent(uuid);
-        var res = await safeFetch(VERIFY_URL, {
+async function postVerifyHandshake(startOrigin, formBody) {
+    var currentUrl = startOrigin.replace(/\/+$/, '') + '/verify.php';
+    for (var hop = 0; hop < 3; hop++) {
+        var curOrigin = normalizeOrigin(currentUrl, startOrigin);
+        var res = await safeFetch(currentUrl, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
-                'Origin': VERIFY_BASE,
-                'Referer': VERIFY_BASE + '/verify2',
+                'Origin': curOrigin,
+                'Referer': curOrigin + '/verify2',
                 'User-Agent': DEFAULT_HEADERS['User-Agent']
             },
             body: formBody,
             redirect: 'manual'
-        });
+        }, 6000);
 
         var setCookie = res.headers.get('set-cookie');
         if (setCookie && setCookie.indexOf('t_hash_t=') >= 0) {
             var m = setCookie.match(/t_hash_t=([^;]+)/);
             if (m) {
-                cachedCookie = 't_hash_t=' + m[1];
-                cachedCookieExpiry = Date.now() + 24 * 3600 * 1000; // Cache for 24 hours
-                console.log('[Net77] Successfully generated session cookie');
-                return cachedCookie;
+                return { cookie: 't_hash_t=' + m[1], verifyBase: curOrigin };
             }
         }
-    } catch (e) {
-        console.error('[Net77] Session cookie verification error:', e.message);
+
+        if (res.status >= 300 && res.status < 400) {
+            var loc = res.headers.get('location');
+            var nextUrl = resolveRedirectUrl(loc, currentUrl);
+            if (nextUrl && nextUrl !== currentUrl) {
+                currentUrl = nextUrl;
+                continue;
+            }
+        }
+        break;
     }
     return null;
+}
+
+/**
+ * Performs a session handshake with active Verify base to obtain a valid t_hash_t cookie.
+ */
+async function getSessionCookie(forceRefresh) {
+    if (!forceRefresh && cachedCookie && Date.now() < cachedCookieExpiry) {
+        return cachedCookie;
+    }
+    if (sessionPromise && !forceRefresh) {
+        return sessionPromise;
+    }
+
+    sessionPromise = (async function() {
+        var origins = [activeVerifyBase];
+        for (var i = 0; i < VERIFY_FALLBACK_BASES.length; i++) {
+            if (origins.indexOf(VERIFY_FALLBACK_BASES[i]) === -1) {
+                origins.push(VERIFY_FALLBACK_BASES[i]);
+            }
+        }
+
+        var uuid = generateUUID();
+        var formBody = 'g-recaptcha-response=' + encodeURIComponent(uuid);
+
+        for (var j = 0; j < origins.length; j++) {
+            try {
+                var result = await postVerifyHandshake(origins[j], formBody);
+                if (result && result.cookie) {
+                    cachedCookie = result.cookie;
+                    cachedCookieExpiry = Date.now() + 24 * 3600 * 1000;
+                    activeVerifyBase = result.verifyBase;
+                    console.log('[Net77] Successfully generated session cookie (' + activeVerifyBase + ')');
+                    return cachedCookie;
+                }
+            } catch (e) {
+                console.error('[Net77] Session verify error (' + origins[j] + '):', e.message);
+            }
+        }
+        return null;
+    })();
+
+    try {
+        return await sessionPromise;
+    } finally {
+        sessionPromise = null;
+    }
 }
 
 /**
@@ -384,7 +462,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
         'Cookie': cookie || '',
         'Usertoken': rawCookie,
         'Lastep': '',
-        'Referer': VERIFY_BASE + '/'
+        'Referer': activeVerifyBase + '/'
     };
 
     var q1 = cleanTitle(meta.title);
@@ -408,8 +486,13 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
         var queryStr = queries[qIdx];
         var searchUrl = cachedApiBase + '/newtv/search.php?s=' + encodeURIComponent(queryStr);
         try {
-            var sRes = await safeFetch(searchUrl, { headers: headers });
-            if (!sRes.ok) {
+            var sRes = null;
+            try {
+                sRes = await safeFetch(searchUrl, { headers: headers });
+            } catch (fetchErr) {
+                sRes = null;
+            }
+            if (!sRes || !sRes.ok) {
                 await refreshApiBase();
                 searchUrl = cachedApiBase + '/newtv/search.php?s=' + encodeURIComponent(queryStr);
                 sRes = await safeFetch(searchUrl, { headers: headers });
@@ -528,7 +611,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
     if (!pRes.ok) return null;
     var pJson = await pRes.json();
 
-    var isStatusValid = pJson && (pJson.status === 'ok' || pJson.status === 'otp') && Boolean(pJson.video_link);
+    var isStatusValid = pJson && pJson.status === 'ok' && Boolean(pJson.video_link);
     if (!isStatusValid) {
         console.log('[Net77] Status "' + (pJson ? pJson.status : 'null') + '", refreshing session cookie...');
         var freshCookie = await getSessionCookie(true);
@@ -536,6 +619,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
             var freshRaw = decodeURIComponent(freshCookie.replace(/^t_hash_t=/, ''));
             headers['Cookie'] = freshCookie;
             headers['Usertoken'] = freshRaw;
+            headers['Referer'] = activeVerifyBase + '/';
             pRes = await safeFetch(playerUrl, { headers: headers });
             if (pRes.ok) {
                 pJson = await pRes.json();
@@ -546,23 +630,69 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
     var hasValidStream = pJson && (pJson.status === 'ok' || pJson.status === 'otp') && Boolean(pJson.video_link);
     if (!hasValidStream) return null;
 
-        // Fetch master m3u8 playlist to inspect audio tracks and subtitles
-        var playlistInfo = { badge: '[MULTI]', primaryTag: 'multi', quality: '1080p', subs: [] };
-        try {
-            var plRes = await safeFetch(pJson.video_link, {
-                headers: {
-                    'User-Agent': DEFAULT_HEADERS['User-Agent'],
-                    'Referer': VERIFY_BASE + '/',
-                    'Cookie': cookie || ''
-                }
-            });
-            if (plRes.ok) {
-                var plText = await plRes.text();
+    if (pJson.referer && /^https?:\/\//i.test(pJson.referer)) {
+        activeVerifyBase = normalizeOrigin(pJson.referer, activeVerifyBase);
+        headers['Referer'] = activeVerifyBase + '/';
+    }
+
+    var streamReferer = normalizeReferer(pJson.referer || activeVerifyBase, activeVerifyBase);
+    var activeCookie = headers['Cookie'] || '';
+
+    // Fetch and validate master m3u8 playlist (critical: CDN returns 404 on wrong Referer)
+    var playlistInfo = null;
+    try {
+        var plRes = await safeFetch(pJson.video_link, {
+            headers: {
+                'User-Agent': DEFAULT_HEADERS['User-Agent'],
+                'Referer': streamReferer,
+                'Cookie': activeCookie
+            }
+        });
+        if (plRes.ok) {
+            var plText = await plRes.text();
+            if (plText && plText.indexOf('#EXTM3U') >= 0) {
                 playlistInfo = parseMasterPlaylist(plText, pJson.video_link);
             }
-        } catch (e) {
-            console.warn('[Net77] Master playlist probe warning:', e.message);
         }
+        if (!playlistInfo) {
+            console.log('[Net77] Master playlist returned HTTP ' + plRes.status + ', refreshing session/referer...');
+            var retryCookie = await getSessionCookie(true);
+            if (retryCookie) {
+                headers['Cookie'] = retryCookie;
+                headers['Usertoken'] = decodeURIComponent(retryCookie.replace(/^t_hash_t=/, ''));
+                headers['Referer'] = activeVerifyBase + '/';
+                activeCookie = retryCookie;
+            }
+            var pRetryRes = await safeFetch(playerUrl, { headers: headers });
+            if (pRetryRes.ok) {
+                var pRetryJson = await pRetryRes.json();
+                if (pRetryJson && pRetryJson.video_link) {
+                    pJson = pRetryJson;
+                    if (pJson.referer && /^https?:\/\//i.test(pJson.referer)) {
+                        activeVerifyBase = normalizeOrigin(pJson.referer, activeVerifyBase);
+                    }
+                    streamReferer = normalizeReferer(pJson.referer || activeVerifyBase, activeVerifyBase);
+                    var plRetryRes = await safeFetch(pJson.video_link, {
+                        headers: {
+                            'User-Agent': DEFAULT_HEADERS['User-Agent'],
+                            'Referer': streamReferer,
+                            'Cookie': activeCookie
+                        }
+                    });
+                    if (plRetryRes.ok) {
+                        var plRetryText = await plRetryRes.text();
+                        if (plRetryText && plRetryText.indexOf('#EXTM3U') >= 0) {
+                            playlistInfo = parseMasterPlaylist(plRetryText, pJson.video_link);
+                        }
+                    }
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('[Net77] Master playlist probe warning:', e.message);
+    }
+
+    if (!playlistInfo) return null;
 
         var epTag = !isMovie ? ('S' + (season < 10 ? '0' : '') + season + 'E' + (episode < 10 ? '0' : '') + episode) : '';
         var streamTitle = isMovie
@@ -584,8 +714,8 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
             language: playlistInfo.primaryTag,
             headers: {
                 'User-Agent': DEFAULT_HEADERS['User-Agent'],
-                'Referer': VERIFY_BASE + '/',
-                'Cookie': cookie || ''
+                'Referer': streamReferer,
+                'Cookie': activeCookie
             },
             subtitles: playlistInfo.subs
         };
