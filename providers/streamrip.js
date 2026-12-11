@@ -11,6 +11,7 @@
 
 var STREAMRIP_BASE_URL = 'https://streamrip.fun';
 var TMDB_PROXY_URL = 'https://db.wecollege.net/3';
+var TMDB_DIRECT_URL = 'https://api.themoviedb.org/3';
 var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
 
 var DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -20,7 +21,7 @@ var PAGE_HEADERS = {
 };
 
 var MAX_CANDIDATES_TO_RESOLVE = 8;
-var RESOLVE_BATCH_SIZE = 8;
+var RESOLVE_BATCH_SIZE = 4;
 
 function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || 7000;
@@ -106,19 +107,57 @@ function normalizeLanguageSummary(rawLang) {
     return { name: s, tag: tag || s.slice(0, 3).toUpperCase(), priority: 30 };
 }
 
+function sanitizeInputId(rawId) {
+    var s = String(rawId || '').trim();
+    if (!s) return '';
+    s = s.replace(/^(?:tmdb|imdb|series|movie):/i, '');
+    var stremioMatch = s.match(/^(tt\d+|\d+):\d+:\d+$/i);
+    if (stremioMatch) return stremioMatch[1];
+    return s;
+}
+
+function raceSuccess(promises) {
+    return new Promise(function(resolve, reject) {
+        var remaining = promises.length;
+        var settled = false;
+        if (!remaining) return reject(new Error('All failed'));
+        promises.forEach(function(p) {
+            Promise.resolve(p).then(function(val) {
+                if (!settled && val) {
+                    settled = true;
+                    resolve(val);
+                } else if (--remaining === 0 && !settled) {
+                    reject(new Error('All failed'));
+                }
+            }, function() {
+                if (--remaining === 0 && !settled) {
+                    reject(new Error('All failed'));
+                }
+            });
+        });
+    });
+}
+
 async function resolveTmdbId(rawId, mediaType) {
-    var strId = String(rawId || '').trim();
+    var strId = sanitizeInputId(rawId);
     if (!/^tt\d+$/i.test(strId)) return strId;
     var tmdbType = (mediaType === 'movie') ? 'movie' : 'tv';
-    try {
-        var findUrl = TMDB_PROXY_URL + '/find/' + encodeURIComponent(strId) + '?api_key=' + TMDB_API_KEY + '&external_source=imdb_id';
-        var res = await fetchWithTimeout(findUrl, { headers: { 'User-Agent': DEFAULT_UA } }, 5000);
-        if (res && res.ok) {
-            var data = await res.json();
+    var hdrs = { 'User-Agent': DEFAULT_UA, 'Accept': 'application/json' };
+    var proxyUrl = TMDB_PROXY_URL + '/find/' + encodeURIComponent(strId) + '?external_source=imdb_id';
+    var directUrl = TMDB_DIRECT_URL + '/find/' + encodeURIComponent(strId) + '?api_key=' + TMDB_API_KEY + '&external_source=imdb_id';
+    function tryFind(u) {
+        return fetchWithTimeout(u, { headers: hdrs }, 6500).then(function(res) {
+            if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+            return res.json();
+        }).then(function(data) {
             var hits = tmdbType === 'movie' ? (data.movie_results || []) : (data.tv_results || []);
             if (!hits.length) hits = (data.movie_results || []).concat(data.tv_results || []);
             if (hits.length > 0 && hits[0].id) return String(hits[0].id);
-        }
+            throw new Error('No hit');
+        });
+    }
+    try {
+        return await raceSuccess([tryFind(proxyUrl), tryFind(directUrl)]);
     } catch (e) {}
     return strId;
 }
@@ -308,21 +347,43 @@ function parseFilenameAndExt(mediaUrl) {
     return { filename: filename, ext: ext };
 }
 
+async function fetchWithRetry(url, options, timeoutMs, retries) {
+    var attempts = retries || 1;
+    var lastErr = null;
+    for (var i = 0; i <= attempts; i++) {
+        try {
+            var res = await fetchWithTimeout(url, options, timeoutMs);
+            if (res && res.status >= 500 && i < attempts) {
+                await new Promise(function(r) { setTimeout(r, 350); });
+                continue;
+            }
+            return res;
+        } catch (err) {
+            lastErr = err;
+            if (i < attempts) {
+                await new Promise(function(r) { setTimeout(r, 350); });
+            }
+        }
+    }
+    if (lastErr) throw lastErr;
+    return null;
+}
+
 async function resolveAndValidateCard(card) {
     var getUrl = STREAMRIP_BASE_URL + card.href;
     var loc = '';
 
     try {
         // HEAD with manual redirect extracts Location cleanly without transferring file bodies
-        var res = await fetchWithTimeout(getUrl, {
+        var res = await fetchWithRetry(getUrl, {
             method: 'HEAD',
             redirect: 'manual',
             headers: { 'User-Agent': DEFAULT_UA }
-        }, 6000);
+        }, 5500, 1);
 
-        if (res.status >= 300 && res.status < 400) {
+        if (res && res.status >= 300 && res.status < 400) {
             loc = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('location') || '') : '';
-        } else if ((res.status === 200 || res.status === 206) && res.url && res.url.indexOf('streamrip.fun') < 0) {
+        } else if (res && (res.status === 200 || res.status === 206) && res.url && res.url.indexOf('streamrip.fun') < 0) {
             loc = res.url;
         } else {
             return null;
@@ -340,40 +401,31 @@ async function resolveAndValidateCard(card) {
     var fileMeta = parseFilenameAndExt(loc);
     var isRangeSeekable = false;
 
-    if (isR2) {
-        try {
-            var r2Probe = await fetchWithTimeout(loc, {
-                method: 'GET',
-                headers: { 'Range': 'bytes=0-63' }
-            }, 3500);
-            if (!r2Probe || (r2Probe.status !== 206 && r2Probe.status !== 200)) return null;
-            isRangeSeekable = r2Probe.status === 206;
-            if (!resolvedSize && r2Probe.headers && typeof r2Probe.headers.get === 'function') {
-                var cr = r2Probe.headers.get('content-range') || '';
+    try {
+        var mediaProbe = await fetchWithTimeout(loc, {
+            method: 'GET',
+            headers: { 'User-Agent': DEFAULT_UA, 'Range': 'bytes=0-63' }
+        }, 5000);
+        if (!mediaProbe || (mediaProbe.status !== 206 && mediaProbe.status !== 200)) return null;
+        if (mediaProbe.headers && typeof mediaProbe.headers.get === 'function') {
+            var mCt = String(mediaProbe.headers.get('content-type') || '').toLowerCase();
+            if (mCt.indexOf('text/html') >= 0 || mCt.indexOf('application/json') >= 0 || mCt.indexOf('application/xml') >= 0) {
+                return null;
+            }
+            if (isGDrive) {
+                if (mCt.indexOf('mp4') >= 0) fileMeta.ext = 'mp4';
+                else if (mCt.indexOf('mkv') >= 0 || mCt.indexOf('matroska') >= 0) fileMeta.ext = 'mkv';
+            }
+            if (!resolvedSize) {
+                var cr = mediaProbe.headers.get('content-range') || '';
                 var totalMatch = cr.match(/\/(\d+)$/);
                 if (totalMatch) resolvedSize = formatBytes(totalMatch[1]);
-                if (!resolvedSize) resolvedSize = formatBytes(r2Probe.headers.get('content-length'));
+                if (!resolvedSize) resolvedSize = formatBytes(mediaProbe.headers.get('content-length'));
             }
-        } catch (e) {
-            return null;
         }
-    } else if (isGDrive) {
-        try {
-            var gdProbe = await fetchWithTimeout(loc, {
-                method: 'HEAD',
-                headers: { 'User-Agent': DEFAULT_UA }
-            }, 3500);
-            if (!gdProbe || !gdProbe.ok) return null;
-            if (gdProbe.headers && typeof gdProbe.headers.get === 'function') {
-                var gdCt = String(gdProbe.headers.get('content-type') || '').toLowerCase();
-                if (gdCt.indexOf('text/html') >= 0) return null;
-                if (gdCt.indexOf('mp4') >= 0) fileMeta.ext = 'mp4';
-                else if (gdCt.indexOf('mkv') >= 0 || gdCt.indexOf('matroska') >= 0) fileMeta.ext = 'mkv';
-                if (!resolvedSize) resolvedSize = formatBytes(gdProbe.headers.get('content-length'));
-            }
-        } catch (e) {
-            return null;
-        }
+        isRangeSeekable = !isGDrive && mediaProbe.status === 206;
+    } catch (e) {
+        return null;
     }
 
     var langMeta = normalizeLanguageSummary(card.lang);
@@ -430,7 +482,7 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
             ? (STREAMRIP_BASE_URL + '/movie/' + cleanId)
             : (STREAMRIP_BASE_URL + '/tv/' + cleanId + '/' + s + '/' + e);
 
-        var pageRes = await fetchWithTimeout(pageUrl, { headers: PAGE_HEADERS }, 9000);
+        var pageRes = await fetchWithRetry(pageUrl, { headers: PAGE_HEADERS }, 8000, 1);
         if (!pageRes || !pageRes.ok) return [];
 
         var html = await pageRes.text();

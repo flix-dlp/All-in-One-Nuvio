@@ -14,20 +14,15 @@
   'use strict';
 
   var HOST_POOL = [
-    'https://api6.aoneroom.com',
-    'https://api4sg.aoneroom.com',
-    'https://api5.aoneroom.com',
-    'https://api3.aoneroom.com',
+    'https://api.inmoviebox.com',
     'https://api4.aoneroom.com',
-    'https://api.inmoviebox.com'
+    'https://api3.aoneroom.com',
+    'https://api6.aoneroom.com',
+    'https://api5.aoneroom.com'
   ];
 
   var H5_HOST_POOL = [
     'https://123moviesfree.club',
-    'https://movie-box.co',
-    'https://movieboxhd.net',
-    'https://themoviebox.org',
-    'https://netnaija.film',
     'https://h5-api.aoneroom.com'
   ];
 
@@ -67,7 +62,8 @@
 
   var RETRY_STATUSES = { 403: 1, 406: 1, 407: 1, 429: 1, 500: 1, 502: 1, 503: 1, 504: 1 };
   var REQUEST_TIMEOUT_MS = 6000;
-  var MAX_HOST_ATTEMPTS = 4;
+  var MAX_HOST_ATTEMPTS = 3;
+  var h5Disabled = false;
 
   var OptionalCryptoJS = null;
   if (typeof require === 'function') {
@@ -377,45 +373,41 @@
     return stamp + '.' + hash;
   }
 
-  function parseUrlParts(urlStr) {
+  function decodeQueryComponentSafe(s) {
+    var str = String(s || '').replace(/\+/g, '%20');
     try {
-      var u = new URL(urlStr);
-      var entries = [];
-      u.searchParams.forEach(function (val, key) {
-        entries.push([key, val]);
+      return decodeURIComponent(str);
+    } catch (e) {
+      return String(s || '');
+    }
+  }
+
+  function parseUrlParts(urlStr) {
+    var clean = String(urlStr || '').split('#')[0];
+    var hostMatch = clean.match(/^https?:\/\/([^/]+)/i);
+    var noProto = clean.replace(/^https?:\/\/[^/]+/i, '');
+    if (!noProto || noProto.charAt(0) === '?') {
+      noProto = '/' + noProto;
+    }
+    var qIdx = noProto.indexOf('?');
+    var path = qIdx === -1 ? noProto : noProto.slice(0, qIdx);
+    var query = qIdx === -1 ? '' : noProto.slice(qIdx + 1);
+    if (query) {
+      var pairs = query.split('&').filter(Boolean).map(function (seg) {
+        var eq = seg.indexOf('=');
+        if (eq === -1) return [decodeQueryComponentSafe(seg), ''];
+        return [decodeQueryComponentSafe(seg.slice(0, eq)), decodeQueryComponentSafe(seg.slice(eq + 1))];
       });
-      entries.sort(function (a, b) {
+      pairs.sort(function (a, b) {
         return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
       });
-      var q = entries.map(function (kv) { return kv[0] + '=' + kv[1]; }).join('&');
-      return {
-        host: u.host,
-        canonicalPath: q ? u.pathname + '?' + q : u.pathname,
-        raw: u
-      };
-    } catch (e) {
-      var noProto = String(urlStr).replace(/^https?:\/\/[^/]+/, '');
-      var qIdx = noProto.indexOf('?');
-      var path = qIdx === -1 ? noProto : noProto.slice(0, qIdx);
-      var query = qIdx === -1 ? '' : noProto.slice(qIdx + 1);
-      if (query) {
-        var pairs = query.split('&').filter(Boolean).map(function (seg) {
-          var eq = seg.indexOf('=');
-          if (eq === -1) return [decodeURIComponent(seg), ''];
-          return [decodeURIComponent(seg.slice(0, eq)), decodeURIComponent(seg.slice(eq + 1))];
-        });
-        pairs.sort(function (a, b) {
-          return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
-        });
-        query = pairs.map(function (kv) { return kv[0] + '=' + kv[1]; }).join('&');
-      }
-      var hostMatch = String(urlStr).match(/^https?:\/\/([^/]+)/);
-      return {
-        host: hostMatch ? hostMatch[1] : '',
-        canonicalPath: query ? path + '?' + query : path,
-        raw: null
-      };
+      query = pairs.map(function (kv) { return kv[0] + '=' + kv[1]; }).join('&');
     }
+    return {
+      host: hostMatch ? hostMatch[1] : '',
+      canonicalPath: query ? path + '?' + query : path,
+      raw: null
+    };
   }
 
   function generateXTrSignature(method, accept, contentType, url, body, ts) {
@@ -473,7 +465,6 @@
       'User-Agent': id.userAgent,
       'Accept': accept,
       'Content-Type': contentType,
-      'Connection': 'keep-alive',
       'x-client-token': generateXClientToken(ts),
       'x-tr-signature': generateXTrSignature(method, accept, contentType, url, body, ts),
       'x-client-build': buildTag,
@@ -1255,17 +1246,22 @@
     return idx === -1 ? detailUrl : detailUrl.slice(idx + 1);
   }
 
+  var h5DisabledUntil = 0;
+
   function fetchH5Play(subjectId, season, episode, detailPath) {
-    if (!detailPath) return Promise.resolve(null);
+    if (!detailPath || Date.now() < h5DisabledUntil) return Promise.resolve(null);
 
     function attemptH5(allowRefresh) {
       return ensureSession(false).then(function (tok) {
         if (!tok) return null;
-        var hostCount = Math.min(MAX_HOST_ATTEMPTS, H5_HOST_POOL.length);
+        var hostCount = Math.min(H5_HOST_POOL.length, 2);
         var attemptIdx = 0;
 
         function tryNextHost() {
-          if (attemptIdx >= hostCount) return Promise.resolve(null);
+          if (attemptIdx >= hostCount) {
+            h5DisabledUntil = Date.now() + 60000;
+            return Promise.resolve(null);
+          }
           var offset = (activeH5HostIndex + attemptIdx) % H5_HOST_POOL.length;
           var host = H5_HOST_POOL[offset];
           attemptIdx++;
@@ -1290,7 +1286,7 @@
               'x-source': 'moviebox',
               'Authorization': 'Bearer ' + bearerToken
             }
-          }, REQUEST_TIMEOUT_MS).then(function (res) {
+          }, 3800).then(function (res) {
             if (!res) return tryNextHost();
             if (res.status === 401 && allowRefresh) {
               return ensureSession(true).then(function () { return attemptH5(false); });
@@ -1311,6 +1307,7 @@
                 return tryNextHost();
               }
               activeH5HostIndex = offset;
+              h5DisabledUntil = 0;
               var data = parsed.data || {};
               return {
                 streams: Array.isArray(data.streams) ? data.streams : [],
@@ -1499,8 +1496,8 @@
       });
     }
 
-    // For TV/Anime, query resource/v2 across resolution tiers in parallel
-    var targetResolutions = Array.isArray(resList) && resList.length ? resList : [0, 2160, 1080, 720, 480, 360];
+    // For TV/Anime recovery, query compact tier set cleanly within OkHttp concurrency budget
+    var targetResolutions = Array.isArray(resList) && resList.length ? resList : [0, 1080, 720, 480];
     return Promise.all(
       targetResolutions.map(function (resVal) {
         return movieBoxRequest('GET', buildResourceV2Path(subjectId, season, episode, resVal))
@@ -1625,11 +1622,12 @@
     return firstId;
   }
 
-  function extractDubStreams(dubItem, season, episode, details, primarySubjectData, displaySeason, displayEpisode) {
+  function extractDubStreams(dubItem, season, episode, details, primarySubjectData, displaySeason, displayEpisode, fetchCaptionsFlag) {
     var sid = dubItem.id;
     var dispSe = displaySeason !== undefined ? displaySeason : season;
     var dispEp = displayEpisode !== undefined ? displayEpisode : episode;
     var isMovie = season === 0 && episode === 0;
+    var isTopDub = (dubItem.langPriority || 0) >= 80;
     var playPath = '/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=' + encodeURIComponent(sid) +
       '&se=' + encodeURIComponent(season) + '&ep=' + encodeURIComponent(episode);
     var quickResourcePromise;
@@ -1639,8 +1637,8 @@
         '/wefeed-mobile-bff/subject-api/resource?subjectId=' + encodeURIComponent(sid) + '&page=1&perPage=10'
       ).then(function (r) { return (r && r.data && r.data.list) || []; }).catch(function () { return []; });
     } else {
-      // Include 480p & 360p tiers for primary languages (English/Hindi/Original) to expose open-CDN [Direct] MP4s
-      var tvQuickRes = (dubItem.langPriority || 0) >= 80 ? [0, 480, 360] : [0];
+      // Query base tier [0] (+ [480] only on top priority dubs) to expose open-CDN [Direct] MP4s without saturating OkHttp
+      var tvQuickRes = isTopDub ? [0, 480] : [0];
       quickResourcePromise = Promise.all(
         tvQuickRes.map(function (resVal) {
           return movieBoxRequest('GET', buildResourceV2Path(sid, season, episode, resVal))
@@ -1706,12 +1704,12 @@
       if (!captionResourceId && quickResCapId) captionResourceId = quickResCapId;
 
       // Skip expensive multi-tier resource/v2 + resource-position/v2 recovery if H5 or lightweight calls already succeeded,
-      // or if H5 cleanly reported 0 streams for this episode.
-      if (hasFullH5 || rawEntries.some(function (entry) { return !entry.isPreview && entry.format !== 'DASH'; })) {
+      // or for secondary dubs when primary dubs handle recovery.
+      if (!isTopDub || hasFullH5 || rawEntries.some(function (entry) { return !entry.isPreview && entry.format !== 'DASH'; })) {
         return { rawEntries: rawEntries, captionResourceId: captionResourceId };
       }
 
-      // Full resource recovery only when H5 failed or was preview/empty
+      // Full resource recovery only on top-priority dubs when H5/lightweight failed
       return (isMovie ? Promise.resolve([]) : fetchResourcesForSubject(sid, season, episode).catch(function () { return []; }))
         .then(function (resourceItems) {
           var resCapId = appendResourceEntries(rawEntries, resourceItems, season, episode);
@@ -1748,7 +1746,11 @@
       var epTag = dispSe > 0 ? ('S' + String(dispSe).padStart(2, '0') + 'E' + String(dispEp).padStart(2, '0')) : '';
       var titleSuffix = epTag ? ' ' + epTag : (details.year ? ' (' + details.year + ')' : '');
 
-      return fetchDubSubtitles(sid, captionResourceId, episode, audioMeta.label).then(function (fetchedSubs) {
+      var subPromise = (fetchCaptionsFlag && captionResourceId)
+        ? fetchDubSubtitles(sid, captionResourceId, episode, audioMeta.label)
+        : Promise.resolve([]);
+
+      return subPromise.then(function (fetchedSubs) {
         var inlineSubs = [];
         chosenEntries.forEach(function (entry) {
           entry.inlineCaptions.forEach(function (cap) {
@@ -1843,13 +1845,13 @@
     list.sort(function (a, b) {
       return dubPriority(b) - dubPriority(a);
     });
-    return list.slice(0, 8).map(function (item) {
+    return list.slice(0, 5).map(function (item) {
       item.langPriority = dubPriority(item);
       return item;
     });
   }
 
-  function getStreamLinks(subjectId, season, episode, details, rawTmdbId) {
+  function getStreamLinks(subjectId, season, episode, details, rawTmdbId, deadlineMs) {
     return movieBoxRequest('GET', '/wefeed-mobile-bff/subject-api/get?subjectId=' + encodeURIComponent(subjectId))
       .then(function (detailRes) {
         var subjectData = detailRes && detailRes.data;
@@ -1860,16 +1862,19 @@
 
         function queryDubBatches(querySeason, queryEpisode) {
           var allStreams = [];
-          var batchSize = 4;
+          var batchSize = 2;
           var index = 0;
 
           function runBatch() {
             if (index >= dubs.length) return Promise.resolve();
+            if (deadlineMs && allStreams.length > 0 && Date.now() >= deadlineMs) return Promise.resolve();
+            var startIndex = index;
             var slice = dubs.slice(index, index + batchSize);
             index += batchSize;
             return Promise.all(
-              slice.map(function (dubItem) {
-                return extractDubStreams(dubItem, querySeason, queryEpisode, details, subjectData, season, episode)
+              slice.map(function (dubItem, localIdx) {
+                var fetchCaps = (startIndex + localIdx) < 2;
+                return extractDubStreams(dubItem, querySeason, queryEpisode, details, subjectData, season, episode, fetchCaps)
                   .catch(function () { return []; });
               })
             ).then(function (groups) {
@@ -1949,36 +1954,56 @@
      Main Entrypoint
      ========================================================================= */
 
+  function sanitizeInputId(rawId) {
+    var s = String(rawId || '').trim();
+    if (!s) return '';
+    s = s.replace(/^(?:tmdb|imdb|series|movie):/i, '');
+    var stremioMatch = s.match(/^(tt\d+|\d+):\d+:\d+$/i);
+    if (stremioMatch) return stremioMatch[1];
+    return s;
+  }
+
   function getStreams(tmdbId, mediaType, seasonNum, episodeNum, extraArgs) {
     var callArgs = (typeof globalThis !== 'undefined' && globalThis.__CALL_ARGS__) || {};
     var mergedExtra = Object.assign({}, callArgs, extraArgs || {});
+    var cleanTmdbId = sanitizeInputId(tmdbId);
     var type = mediaType || 'movie';
     var isMovie = type === 'movie';
     var season = isMovie ? 0 : (parseInt(seasonNum, 10) || 1);
     var episode = isMovie ? 0 : (parseInt(episodeNum, 10) || 1);
+    var deadlineMs = Date.now() + 36000;
 
-    console.log('[MovieBox] Querying streams for ' + type + ' ID: ' + tmdbId + (isMovie ? '' : ' (S:' + season + ' E:' + episode + ')'));
+    console.log('[MovieBox] Querying streams for ' + type + ' ID: ' + cleanTmdbId + (isMovie ? '' : ' (S:' + season + ' E:' + episode + ')'));
 
-    return fetchTmdbDetails(tmdbId, type, mergedExtra)
+    return fetchTmdbDetails(cleanTmdbId, type, mergedExtra)
       .then(function (details) {
-        if (!details || !details.title) return [];
+        if (!details || !details.title) return null;
         return searchMovieBox(details.title).then(function (subjects) {
           var bestMatch = findBestMatch(subjects, details, type);
           if (!bestMatch && details.originalTitle && details.originalTitle !== details.title) {
             return searchMovieBox(details.originalTitle).then(function (origSubjects) {
-              var origMatch = findBestMatch(origSubjects, details, type);
-              return { details: details, bestMatch: origMatch };
+              return { details: details, bestMatch: findBestMatch(origSubjects, details, type) };
             });
           }
           return { details: details, bestMatch: bestMatch };
+        }).then(function (resolved) {
+          if (!resolved.bestMatch && resolved.details.title.indexOf(':') !== -1) {
+            var shortTitle = resolved.details.title.split(':')[0].trim();
+            if (shortTitle) {
+              return searchMovieBox(shortTitle).then(function (shortSubjects) {
+                return { details: resolved.details, bestMatch: findBestMatch(shortSubjects, resolved.details, type) };
+              });
+            }
+          }
+          return resolved;
         });
       })
       .then(function (resolved) {
         if (!resolved || !resolved.bestMatch) {
-          console.log('[MovieBox] No matching content found for TMDB: ' + tmdbId);
+          console.log('[MovieBox] No matching content found for TMDB: ' + cleanTmdbId);
           return [];
         }
-        return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details, tmdbId);
+        return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details, cleanTmdbId, deadlineMs);
       })
       .catch(function (err) {
         console.error('[MovieBox] Unexpected error:', err && err.message ? err.message : err);

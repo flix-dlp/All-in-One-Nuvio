@@ -28,6 +28,8 @@ var VERIFY_FALLBACK_BASES = [
 ];
 var DEFAULT_API_BASE = 'https://tv.imgcdn.kim';
 var TMDB_PROXY_URL = 'https://db.wecollege.net/3';
+var TMDB_DIRECT_URL = 'https://api.themoviedb.org/3';
+var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
 /* ========================================================================= */
 
 var DEFAULT_HEADERS = {
@@ -309,11 +311,58 @@ function parseMasterPlaylist(m3u8Text, baseUrl) {
 }
 
 /**
- * Resolves TMDB metadata dynamically.
+ * Resolves TMDB/IMDb metadata with mirror + direct race so single-endpoint glitches never lose metadata.
  */
+function sanitizeInputId(rawId) {
+    var s = String(rawId || '').trim();
+    if (!s) return '';
+    s = s.replace(/^(?:tmdb|imdb|series|movie):/i, '');
+    var stremioMatch = s.match(/^(tt\d+|\d+):\d+:\d+$/i);
+    if (stremioMatch) return stremioMatch[1];
+    return s;
+}
+
+function raceSuccess(promises) {
+    return new Promise(function(resolve, reject) {
+        var remaining = promises.length;
+        var settled = false;
+        if (!remaining) return reject(new Error('All failed'));
+        promises.forEach(function(p) {
+            Promise.resolve(p).then(function(val) {
+                if (!settled && val) {
+                    settled = true;
+                    resolve(val);
+                } else if (--remaining === 0 && !settled) {
+                    reject(new Error('All failed'));
+                }
+            }, function() {
+                if (--remaining === 0 && !settled) {
+                    reject(new Error('All failed'));
+                }
+            });
+        });
+    });
+}
+
+function fetchTmdbPath(tmdbPath) {
+    var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
+    var hdrs = { 'User-Agent': DEFAULT_HEADERS['User-Agent'], 'Accept': 'application/json' };
+    var proxyUrl = TMDB_PROXY_URL + tmdbPath + sep + 'language=en-US';
+    var directUrl = TMDB_DIRECT_URL + tmdbPath + sep + 'api_key=' + TMDB_API_KEY + '&language=en-US';
+    function getOne(u) {
+        return safeFetch(u, { headers: hdrs }, 6500).then(function(r) {
+            if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 0));
+            return r.json();
+        });
+    }
+    return raceSuccess([getOne(proxyUrl), getOne(directUrl)]).catch(function() { return null; });
+}
+
 async function resolveMetadata(tmdbId, mediaType, extraArgs) {
     extraArgs = extraArgs || {};
+    var cleanId = sanitizeInputId(tmdbId);
     var title = extraArgs.title || extraArgs.name || '';
+    var originalTitle = extraArgs.originalTitle || extraArgs.original_title || '';
     var year = extraArgs.year || (extraArgs.releaseDate ? extraArgs.releaseDate.substring(0, 4) : '');
     var isAnime = extraArgs.isAnime || (mediaType === 'anime');
     var origLang = extraArgs.originalLanguage || '';
@@ -321,24 +370,36 @@ async function resolveMetadata(tmdbId, mediaType, extraArgs) {
     if (!title || !year || !origLang) {
         try {
             var tmdbType = mediaType === 'movie' ? 'movie' : 'tv';
-            var res = await safeFetch(TMDB_PROXY_URL + '/' + tmdbType + '/' + tmdbId + '?language=en-US');
-            if (res.ok) {
-                var data = await res.json();
-                title = title || data.title || data.name || '';
-                year = year || (data.release_date || data.first_air_date || '').substring(0, 4);
-                origLang = origLang || data.original_language || '';
-                if (data.genres && Array.isArray(data.genres)) {
-                    if (data.genres.some(function(g) { return g.id === 16 || (g.name && g.name.toLowerCase() === 'animation'); })) {
-                        isAnime = true;
-                    }
+            var lookupId = cleanId;
+            if (/^tt\d+$/i.test(cleanId)) {
+                var findData = await fetchTmdbPath('/find/' + encodeURIComponent(cleanId) + '?external_source=imdb_id');
+                if (findData) {
+                    var hits = tmdbType === 'movie' ? (findData.movie_results || []) : (findData.tv_results || []);
+                    if (!hits.length) hits = (findData.movie_results || []).concat(findData.tv_results || []);
+                    if (hits[0] && hits[0].id) lookupId = String(hits[0].id);
                 }
-                if (origLang === 'ja') isAnime = true;
+            }
+            if (/^\d+$/.test(lookupId)) {
+                var data = await fetchTmdbPath('/' + tmdbType + '/' + lookupId);
+                if (data) {
+                    title = title || data.title || data.name || '';
+                    originalTitle = originalTitle || data.original_title || data.original_name || '';
+                    year = year || (data.release_date || data.first_air_date || '').substring(0, 4);
+                    origLang = origLang || data.original_language || '';
+                    if (data.genres && Array.isArray(data.genres)) {
+                        if (data.genres.some(function(g) { return g.id === 16 || (g.name && g.name.toLowerCase() === 'animation'); })) {
+                            isAnime = true;
+                        }
+                    }
+                    if (origLang === 'ja') isAnime = true;
+                }
             }
         } catch (e) {}
     }
 
     return {
-        title: title || ('Media ' + tmdbId),
+        title: title || ('Media ' + cleanId),
+        originalTitle: originalTitle || '',
         year: year || '',
         isAnime: isAnime,
         originalLanguage: origLang
@@ -471,6 +532,10 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
     if (q2 && q2 !== q1 && queries.indexOf(q2) === -1) {
         queries.push(q2);
     }
+    if (meta.originalTitle && meta.originalTitle !== meta.title) {
+        var o1 = cleanTitle(meta.originalTitle);
+        if (o1 && queries.indexOf(o1) === -1) queries.push(o1);
+    }
     var prefix = (meta.title || '').split(/[:\-]/)[0].trim();
     if (prefix && prefix !== meta.title) {
         var p1 = cleanTitle(prefix);
@@ -563,7 +628,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
                             return sNumMatch && Number(sNumMatch[1]) === season;
                         }) || seasons[season - 1];
 
-                        if (!targetSeason && seasons.length > 0) targetSeason = seasons[0];
+                        if (!targetSeason && season === 1 && seasons.length > 0) targetSeason = seasons[0];
                         if (!targetSeason || !targetSeason.id) continue;
 
                         var targetPage = Math.max(1, Math.floor((episode - 1) / 10) + 1);

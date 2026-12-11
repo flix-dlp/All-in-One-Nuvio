@@ -6669,17 +6669,18 @@ var CryptoJS = (function () {
 (function () {
   var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
   var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
+  var TMDB_MIRROR_URL = 'https://db.wecollege.net/3';
   var CASTLE_BASE = 'https://api.hlowb.com';
   var PKG = 'com.external.castle';
   var CHANNEL = 'IndiaA';
   var CLIENT = '1';
   var LANG = 'en-US';
+  var REQUEST_TIMEOUT_MS = 7500;
 
   var API_HEADERS = {
     'User-Agent': 'okhttp/4.9.3',
     'Accept': 'application/json',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Connection': 'Keep-Alive',
     'Referer': CASTLE_BASE
   };
 
@@ -6687,24 +6688,87 @@ var CryptoJS = (function () {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
     'Accept': 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Accept-Encoding': 'identity',
-    'Connection': 'keep-alive',
     'Sec-Fetch-Dest': 'video',
     'Sec-Fetch-Mode': 'no-cors',
     'Sec-Fetch-Site': 'cross-site',
     'DNT': '1'
   };
 
-  function request(url, options) {
+  function fetchWithTimeout(url, options, timeoutMs) {
+    var ms = timeoutMs || REQUEST_TIMEOUT_MS;
+    var timer;
+    var timeoutPromise = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        reject(new Error('Request timeout (' + ms + 'ms)'));
+      }, ms);
+    });
+    return Promise.race([fetch(url, options), timeoutPromise]).then(
+      function (res) {
+        clearTimeout(timer);
+        return res;
+      },
+      function (err) {
+        clearTimeout(timer);
+        throw err;
+      }
+    );
+  }
+
+  function raceSuccess(promises) {
+    if (!promises || promises.length === 0) return Promise.reject(new Error('All failed'));
+    return new Promise(function (resolve, reject) {
+      var remaining = promises.length;
+      var settled = false;
+      var lastErr = null;
+      promises.forEach(function (p) {
+        Promise.resolve(p).then(function (val) {
+          if (!settled && val) {
+            settled = true;
+            resolve(val);
+          } else if (--remaining === 0 && !settled) {
+            reject(lastErr || new Error('All failed'));
+          }
+        }, function (err) {
+          lastErr = err;
+          if (--remaining === 0 && !settled) {
+            reject(lastErr || new Error('All failed'));
+          }
+        });
+      });
+    });
+  }
+
+  function sanitizeInputId(rawId) {
+    var s = String(rawId || '').trim();
+    if (!s) return '';
+    s = s.replace(/^(?:tmdb|imdb|series|movie):/i, '');
+    var stremioMatch = s.match(/^(tt\d+|\d+):\d+:\d+$/i);
+    if (stremioMatch) return stremioMatch[1];
+    return s;
+  }
+
+  function request(url, options, retriesLeft) {
     options = options || {};
+    var attempts = retriesLeft !== undefined ? retriesLeft : 1;
     var headers = Object.assign({}, API_HEADERS, options.headers || {});
-    return fetch(url, {
+    return fetchWithTimeout(url, {
       method: options.method || 'GET',
       headers: headers,
       body: options.body
-    }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + res.statusText);
+    }, options.timeoutMs || REQUEST_TIMEOUT_MS).then(function (res) {
+      if (!res.ok) {
+        var err = new Error('HTTP ' + res.status + ': ' + res.statusText);
+        err.status = res.status;
+        throw err;
+      }
       return res;
+    }).catch(function (err) {
+      if (attempts > 0 && (!err.status || err.status >= 500 || err.status === 429)) {
+        return new Promise(function (resolve) { setTimeout(resolve, 300); }).then(function () {
+          return request(url, options, attempts - 1);
+        });
+      }
+      throw err;
     });
   }
 
@@ -6772,46 +6836,70 @@ var CryptoJS = (function () {
     };
   }
 
-  function resolveCastleTmdb(tmdbId, isTv, tType) {
-    var endpoint = TMDB_BASE_URL + '/' + tType + '/' + tmdbId + '?api_key=' + TMDB_API_KEY;
-    return request(endpoint).then(function (r) {
-      if (!r.ok) throw new Error('TMDB primary returned ' + r.status);
-      return r.json();
-    }).then(function (data) {
-      return parseCastleTmdbData(data, tmdbId, isTv);
-    }).catch(function () {
-      var mirrorUrl = 'https://db.wecollege.net/3/' + tType + '/' + tmdbId + '?language=en-US';
-      return request(mirrorUrl).then(function (r) {
-        if (!r.ok) throw new Error('TMDB mirror error');
+  function fetchTmdbJsonPath(tmdbPath) {
+    var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
+    var mirrorUrl = TMDB_MIRROR_URL + tmdbPath + sep + 'language=en-US';
+    var primaryUrl = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + TMDB_API_KEY + '&language=en-US';
+    var hdrs = { 'User-Agent': PLAYBACK_HEADERS['User-Agent'], 'Accept': 'application/json' };
+    function fetchOne(u) {
+      return fetchWithTimeout(u, { headers: hdrs }, 6500).then(function (r) {
+        if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 0));
         return r.json();
-      }).then(function (data) {
-        return parseCastleTmdbData(data, tmdbId, isTv);
       });
+    }
+    return raceSuccess([fetchOne(mirrorUrl), fetchOne(primaryUrl)]);
+  }
+
+  function resolveCastleTmdb(tmdbId, isTv, tType) {
+    return fetchTmdbJsonPath('/' + tType + '/' + encodeURIComponent(tmdbId)).then(function (data) {
+      return parseCastleTmdbData(data, tmdbId, isTv);
     });
   }
 
-  function getTMDBDetails(tmdbId, mediaType) {
+  function getTMDBDetails(tmdbId, mediaType, extraArgs) {
+    var extra = extraArgs || {};
+    var cleanId = sanitizeInputId(tmdbId);
     var isTv = mediaType === 'tv' || mediaType === 'series' || mediaType === 'anime';
     var tType = isTv ? 'tv' : 'movie';
-    if (typeof tmdbId === 'string' && tmdbId.startsWith('tt')) {
-      var cUrl = 'https://v3-cinemeta.strem.io/meta/' + (isTv ? 'series' : 'movie') + '/' + tmdbId + '.json';
-      return request(cUrl).then(function (r) { return r.json(); }).then(function (c) {
-        if (c && c.meta && c.meta.name) {
-          var isAnime = (c.meta.genres || []).indexOf('Animation') >= 0;
-          return {
-            title: c.meta.name,
-            year: parseInt(c.meta.year) || null,
-            tmdbId: tmdbId,
-            isAnime: isAnime,
-            originalLanguage: ''
-          };
+    if (extra.title || extra.name) {
+      var yearFromExtra = parseInt(extra.year || (extra.releaseDate ? String(extra.releaseDate).substring(0, 4) : ''), 10) || null;
+      if (yearFromExtra) {
+        return Promise.resolve({
+          title: extra.title || extra.name,
+          year: yearFromExtra,
+          tmdbId: cleanId,
+          isAnime: Boolean(extra.isAnime || mediaType === 'anime' || extra.originalLanguage === 'ja'),
+          originalLanguage: extra.originalLanguage || '',
+          seasons: Array.isArray(extra.seasons) ? extra.seasons : null
+        });
+      }
+    }
+    if (/^tt\d+$/i.test(cleanId)) {
+      return fetchTmdbJsonPath('/find/' + encodeURIComponent(cleanId) + '?external_source=imdb_id').then(function (findData) {
+        var rows = isTv ? (findData && findData.tv_results) : (findData && findData.movie_results);
+        if (!rows || !rows.length) rows = (findData && (findData.movie_results || []).concat(findData.tv_results || [])) || [];
+        if (rows[0] && rows[0].id) {
+          return resolveCastleTmdb(String(rows[0].id), isTv, tType);
         }
-        throw new Error('Cinemeta title not found');
+        throw new Error('TMDB find returned empty');
       }).catch(function () {
-        return resolveCastleTmdb(tmdbId, isTv, tType);
+        var cUrl = 'https://v3-cinemeta.strem.io/meta/' + (isTv ? 'series' : 'movie') + '/' + encodeURIComponent(cleanId) + '.json';
+        return request(cUrl, {}, 0).then(function (r) { return r.json(); }).then(function (c) {
+          if (c && c.meta && c.meta.name) {
+            var isAnime = (c.meta.genres || []).indexOf('Animation') >= 0;
+            return {
+              title: c.meta.name,
+              year: parseInt(c.meta.year, 10) || null,
+              tmdbId: cleanId,
+              isAnime: isAnime,
+              originalLanguage: ''
+            };
+          }
+          throw new Error('Cinemeta title not found');
+        });
       });
     }
-    return resolveCastleTmdb(tmdbId, isTv, tType);
+    return resolveCastleTmdb(cleanId, isTv, tType);
   }
 
   function getSecurityKey() {
@@ -7141,12 +7229,9 @@ var CryptoJS = (function () {
         }
       }
     }
-    var sEndpoint = TMDB_BASE_URL + '/tv/' + encodeURIComponent(parsedTmdb.tmdbId) +
-      '/season/' + encodeURIComponent(season) + '?api_key=' + TMDB_API_KEY;
-    return request(sEndpoint).then(function (r) { return r.json(); }).catch(function () {
-      return request('https://db.wecollege.net/3/tv/' + encodeURIComponent(parsedTmdb.tmdbId) +
-        '/season/' + encodeURIComponent(season) + '?language=en-US').then(function (r) { return r.json(); }).catch(function () { return null; });
-    }).then(function (seasonData) {
+    return fetchTmdbJsonPath('/tv/' + encodeURIComponent(parsedTmdb.tmdbId) + '/season/' + encodeURIComponent(season))
+      .catch(function () { return null; })
+      .then(function (seasonData) {
       var eps = (seasonData && Array.isArray(seasonData.episodes)) ? seasonData.episodes : [];
       if (eps.length > 0) {
         var firstEpNum = Number(eps[0].episode_number || 0);
@@ -7172,7 +7257,24 @@ var CryptoJS = (function () {
     });
   }
 
-  function getStreams(tmdbId, mediaType, season, episode) {
+  function pickBestCastleId(rows, parsedTmdb, mediaType) {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    var scoredRows = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var rowId = r.id || r.redirectId || r.redirectIdStr;
+      if (!rowId) continue;
+      var score = scoreCastleRow(r, parsedTmdb, mediaType);
+      if (score <= 0) continue;
+      scoredRows.push({ id: rowId, score: score, row: r });
+    }
+    scoredRows.sort(function (a, b) { return b.score - a.score; });
+    return (scoredRows.length > 0 && scoredRows[0].score >= 50) ? scoredRows[0].id : null;
+  }
+
+  function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
+    var callArgs = (typeof globalThis !== 'undefined' && globalThis.__CALL_ARGS__) || {};
+    var mergedExtra = Object.assign({}, callArgs, extraArgs || {});
     mediaType = mediaType || 'movie';
     var isTvReq = mediaType === 'tv' || mediaType === 'series' || mediaType === 'anime';
     var reqSeason = isTvReq ? (parseInt(season, 10) || 1) : 0;
@@ -7180,35 +7282,26 @@ var CryptoJS = (function () {
     var parsedTmdb = null;
     var secKey = null;
 
-    return getTMDBDetails(tmdbId, mediaType).then(function (info) {
+    return getTMDBDetails(tmdbId, mediaType, mergedExtra).then(function (info) {
       parsedTmdb = info;
       return getSecurityKey();
     }).then(function (key) {
       secKey = key;
-      // Search with clean title to avoid year indexing issues on Castle
       var q = parsedTmdb.title;
-      return searchCastle(secKey, q);
-    }).then(function (searchRes) {
-      var rows = extractDataBlock(searchRes).rows || [];
-      if (rows.length === 0) throw new Error('No match found on Castle');
-
-      var targetId = null;
-      var scoredRows = [];
-
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        var rowId = r.id || r.redirectId || r.redirectIdStr;
-        if (!rowId) continue;
-
-        var score = scoreCastleRow(r, parsedTmdb, mediaType);
-        if (score <= 0) continue;
-        scoredRows.push({ id: rowId, score: score, row: r });
-      }
-
-      scoredRows.sort(function (a, b) { return b.score - a.score; });
-      if (scoredRows.length > 0 && scoredRows[0].score >= 50) {
-        targetId = scoredRows[0].id;
-      }
+      return searchCastle(secKey, q).then(function (searchRes) {
+        var rows = extractDataBlock(searchRes).rows || [];
+        var targetId = pickBestCastleId(rows, parsedTmdb, mediaType);
+        if (!targetId && q && q.indexOf(':') !== -1) {
+          var shortQ = q.split(':')[0].trim();
+          if (shortQ) {
+            return searchCastle(secKey, shortQ).then(function (shortRes) {
+              return pickBestCastleId(extractDataBlock(shortRes).rows || [], parsedTmdb, mediaType);
+            });
+          }
+        }
+        return targetId;
+      });
+    }).then(function (targetId) {
       if (!targetId) throw new Error('No accurate match found on Castle');
 
       return getDetails(secKey, targetId.toString()).then(function (det) {

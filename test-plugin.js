@@ -5,6 +5,8 @@
 try {
   var dns = require('dns');
   if (dns && dns.setDefaultResultOrder) dns.setDefaultResultOrder('ipv4first');
+  var net = require('net');
+  if (net && net.setDefaultAutoSelectFamilyAttemptTimeout) net.setDefaultAutoSelectFamilyAttemptTimeout(4000);
   var undici = require("undici");
   undici.setGlobalDispatcher(new undici.Agent({ connect: { lookup: (hostname, opts, cb) => dns.lookup(hostname, { family: 4 }, (err, address) => cb(err, [{ address, family: 4 }])) } }));
 } catch (e) {}

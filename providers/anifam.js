@@ -22,14 +22,14 @@
   ];
 
   var API_HEADERS = {
-    'accept': 'application/json',
-    'content-type': 'application/json',
+    'Accept': 'application/json',
+    'Content-Type': 'application/json',
     'x-app-version': '20',
     'x-app-platform': 'android',
-    'user-agent': 'okhttp/4.12.0'
+    'User-Agent': 'okhttp/4.12.0'
   };
 
-  var REQUEST_TIMEOUT_MS = 8000;
+  var REQUEST_TIMEOUT_MS = 6500;
 
   /* =========================================================================
      Network & TMDB / Cinemeta Metadata Helpers
@@ -98,37 +98,62 @@
       });
   }
 
+  function sanitizeInputId(rawId) {
+    var s = String(rawId || '').trim();
+    if (!s) return '';
+    s = s.replace(/^(?:tmdb|imdb|series|movie):/i, '');
+    var stremioMatch = s.match(/^(tt\d+|\d+):\d+:\d+$/i);
+    if (stremioMatch) return stremioMatch[1];
+    return s;
+  }
+
+  function raceSuccess(promises) {
+    if (!promises || promises.length === 0) return Promise.reject(new Error('All failed'));
+    return new Promise(function (resolve, reject) {
+      var remaining = promises.length;
+      var settled = false;
+      var lastErr = null;
+      promises.forEach(function (p) {
+        Promise.resolve(p).then(function (val) {
+          if (!settled && val) {
+            settled = true;
+            resolve(val);
+          } else if (--remaining === 0 && !settled) {
+            reject(lastErr || new Error('All failed'));
+          }
+        }, function (err) {
+          lastErr = err;
+          if (--remaining === 0 && !settled) {
+            reject(lastErr || new Error('All failed'));
+          }
+        });
+      });
+    });
+  }
+
   function fetchTmdbPath(tmdbPath) {
-    var idx = 0;
-    function tryKey() {
-      var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
-      if (idx >= TMDB_KEYS.length) {
-        return fetchJsonSafe(TMDB_MIRROR_URL + tmdbPath + sep + 'language=en-US');
-      }
-      var key = TMDB_KEYS[idx++];
-      return fetchJsonSafe(TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(key))
-        .catch(function () { return tryKey(); });
-    }
-    return tryKey();
+    var sep = tmdbPath.indexOf('?') === -1 ? '?' : '&';
+    var mirrorUrl = TMDB_MIRROR_URL + tmdbPath + sep + 'language=en-US';
+    var primaryUrl = TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(TMDB_KEYS[0]) + '&language=en-US';
+    return raceSuccess([
+      fetchJsonSafe(mirrorUrl),
+      fetchJsonSafe(primaryUrl)
+    ]).catch(function () {
+      return fetchJsonSafe(TMDB_BASE_URL + tmdbPath + sep + 'api_key=' + encodeURIComponent(TMDB_KEYS[1]) + '&language=en-US');
+    });
   }
 
   function resolveImdbToTmdb(imdbId, mediaType) {
     var isTv = /^(tv|series|show|anime|tvshow|tv_show)$/i.test(String(mediaType || ''));
-    var idx = 0;
-    function tryKey() {
-      if (idx >= TMDB_KEYS.length) return Promise.resolve(null);
-      var key = TMDB_KEYS[idx++];
-      var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(imdbId) +
-        '?api_key=' + encodeURIComponent(key) + '&external_source=imdb_id';
-      return fetchJsonSafe(url).then(function (data) {
+    return fetchTmdbPath('/find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id')
+      .then(function (data) {
         var rows = isTv ? (data && data.tv_results) : (data && data.movie_results);
         if (rows && rows[0] && rows[0].id) return String(rows[0].id);
         var alt = isTv ? (data && data.movie_results) : (data && data.tv_results);
         if (alt && alt[0] && alt[0].id) return String(alt[0].id);
         return null;
-      }).catch(function () { return tryKey(); });
-    }
-    return tryKey();
+      })
+      .catch(function () { return null; });
   }
 
   function parseTmdbPayload(data, mediaType, resolvedId, imdbId) {
@@ -772,7 +797,7 @@
         url: sub.url,
         language: sub.lang || 'en',
         name: name,
-        headers: { Referer: subReferer }
+        headers: { 'User-Agent': 'okhttp/4.12.0', Referer: subReferer }
       });
     });
     return out;
@@ -962,14 +987,15 @@
   function getStreams(tmdbId, mediaType, seasonNum, episodeNum, extraArgs) {
     var callArgs = (typeof globalThis !== 'undefined' && globalThis.__CALL_ARGS__) || {};
     var mergedExtra = Object.assign({}, callArgs, extraArgs || {});
+    var cleanTmdbId = sanitizeInputId(tmdbId);
     var type = mediaType || 'movie';
     var isMovie = type === 'movie';
     var season = isMovie ? 0 : (parseInt(seasonNum, 10) || 1);
     var episode = isMovie ? 0 : (parseInt(episodeNum, 10) || 1);
 
-    console.log('[AniFam] Querying streams for ' + type + ' ID: ' + tmdbId + (isMovie ? '' : ' (S:' + season + ' E:' + episode + ')'));
+    console.log('[AniFam] Querying streams for ' + type + ' ID: ' + cleanTmdbId + (isMovie ? '' : ' (S:' + season + ' E:' + episode + ')'));
 
-    return fetchTmdbDetails(tmdbId, type, mergedExtra)
+    return fetchTmdbDetails(cleanTmdbId, type, mergedExtra)
       .then(function (details) {
         if (!details || !details.title || !details.isAnime) {
           return null;
@@ -1003,7 +1029,7 @@
         var detailPromise = aniFamRequest('GET', 'api/v1/app/anime/' + encodeURIComponent(baseId));
         var seasonCtxPromise = (isMovie || season <= 1)
           ? Promise.resolve(null)
-          : resolveTmdbSeasonContext(tmdbId, details, season, episode);
+          : resolveTmdbSeasonContext(cleanTmdbId, details, season, episode);
 
         return Promise.all([detailPromise, seasonCtxPromise]).then(function (pair) {
           var detail = pair[0];

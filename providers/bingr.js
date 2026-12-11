@@ -98,14 +98,46 @@ async function resolveMetadata(tmdbId, mediaType, extraArgs) {
     let origLang = extraArgs.originalLanguage || extraArgs.original_language || '';
     let isAnime = mediaType === 'anime';
 
-    if (!title || !year || !origLang) {
+    const cleanInputId = String(tmdbId || '').trim().replace(/^(?:tmdb|imdb|series|movie):/i, '').replace(/:(\d+):(\d+)$/, '');
+    if (!title || !year || !origLang || /^tt\d+$/i.test(cleanInputId)) {
         try {
             const tmdbType = mediaType === 'movie' ? 'movie' : 'tv';
-            const metaRes = await fetchWithTimeout(TMDB_PROXY_URL + '/' + tmdbType + '/' + tmdbId, {
-                headers: DEFAULT_HEADERS
-            }, 5000);
-            if (metaRes.ok) {
-                const meta = await metaRes.json();
+            let resolvedNumericId = cleanInputId;
+            const fetchTmdb = function (path) {
+                const sep = path.indexOf('?') === -1 ? '?' : '&';
+                const u1 = TMDB_PROXY_URL + path + sep + 'language=en-US';
+                const u2 = 'https://api.themoviedb.org/3' + path + sep + 'api_key=439c478a771f35c05022f9feabcca01c&language=en-US';
+                const hdrs = { 'User-Agent': DEFAULT_HEADERS['User-Agent'], 'Accept': 'application/json' };
+                const getJson = function (u) {
+                    return fetchWithTimeout(u, { headers: hdrs }, 6500).then(function (r) {
+                        if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 0));
+                        return r.json();
+                    });
+                };
+                return new Promise(function (resolve, reject) {
+                    const list = [getJson(u1), getJson(u2)];
+                    let left = list.length;
+                    let settled = false;
+                    let lastErr = null;
+                    list.forEach(function (p) {
+                        Promise.resolve(p).then(function (val) {
+                            if (!settled && val) { settled = true; resolve(val); }
+                            else if (--left === 0 && !settled) reject(lastErr || new Error('All TMDB endpoints failed'));
+                        }, function (err) {
+                            lastErr = err;
+                            if (--left === 0 && !settled) reject(lastErr || new Error('All TMDB endpoints failed'));
+                        });
+                    });
+                });
+            };
+            if (/^tt\d+$/i.test(resolvedNumericId)) {
+                const findJson = await fetchTmdb('/find/' + encodeURIComponent(resolvedNumericId) + '?external_source=imdb_id');
+                const hits = (tmdbType === 'movie' ? findJson.movie_results : findJson.tv_results) || [];
+                const hit = hits[0] || (findJson.movie_results || [])[0] || (findJson.tv_results || [])[0];
+                if (hit && hit.id) resolvedNumericId = String(hit.id);
+            }
+            const meta = /^\d+$/.test(resolvedNumericId) ? await fetchTmdb('/' + tmdbType + '/' + resolvedNumericId) : null;
+            if (meta) {
                 title = title || meta.title || meta.name || '';
                 const relDate = meta.release_date || meta.first_air_date || '';
                 year = year || (relDate ? relDate.substring(0, 4) : '');
@@ -119,13 +151,15 @@ async function resolveMetadata(tmdbId, mediaType, extraArgs) {
                 }
                 if (origLang === 'ja') isAnime = true;
             }
+            tmdbId = resolvedNumericId;
         } catch (e) {
             console.log('[Bingr] Metadata lookup fallback note: ' + e.message);
         }
     }
 
     return {
-        title: title || ('Media ' + tmdbId),
+        resolvedTmdbId: cleanInputId !== tmdbId ? tmdbId : cleanInputId,
+        title: title || ('Media ' + cleanInputId),
         year: year ? String(year) : '2020',
         imdbId: imdbId || '',
         totalSeasons: totalSeasons ? String(totalSeasons) : '1',
@@ -520,6 +554,21 @@ async function queryFilmu(tmdbId, mediaType, season, episode, meta, timeoutMs) {
  * @param {Object} [extraArgs] - Extra parameters (title, year, etc.)
  * @returns {Promise<Array<Object>>}
  */
+function getStreamRank(s, meta) {
+    var rank = 0;
+    var q = (s.quality || '').toLowerCase();
+    if (q.indexOf('4k') >= 0 || q.indexOf('2160') >= 0) rank += 400;
+    else if (q.indexOf('1080') >= 0) rank += 300;
+    else if (q.indexOf('720') >= 0) rank += 200;
+    else if (q.indexOf('480') >= 0) rank += 100;
+
+    if (meta && meta.isAnime) {
+        if (s.language === 'ja' || (s.name && s.name.indexOf('[JPN]') >= 0)) rank += 500;
+        if (s.language === 'multi' || (s.name && s.name.indexOf('[MULTI]') >= 0)) rank += 350;
+    }
+    return rank;
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
     var callArgs = (typeof globalThis !== 'undefined' && globalThis.__CALL_ARGS__) || {};
     extraArgs = Object.assign({}, callArgs, extraArgs || {});
@@ -533,19 +582,21 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
 
     try {
         const meta = await resolveMetadata(tmdbId, mediaType, extraArgs);
+        const activeId = meta.resolvedTmdbId || String(tmdbId).trim();
         console.log('[Bingr] Resolved metadata: "' + meta.title + '" (' + meta.year + '), Original Language: ' + meta.originalLanguage);
 
         // Query providers in parallel with safe individual timeouts
         const queryPromises = [
-            queryVidbolt(tmdbId, mediaType, season, episode, meta, 6000),
-            queryPunkflix(tmdbId, mediaType, season, episode, meta, 12000),
-            queryFlikhub(tmdbId, mediaType, season, episode, meta, 6000),
-            queryFilmu(tmdbId, mediaType, season, episode, meta, 6000)
+            queryVidbolt(activeId, mediaType, season, episode, meta, 5000),
+            queryPunkflix(activeId, mediaType, season, episode, meta, 9000),
+            queryFlikhub(activeId, mediaType, season, episode, meta, 5000),
+            queryFilmu(activeId, mediaType, season, episode, meta, 5000)
         ];
 
         const queryResults = await Promise.allSettled(queryPromises);
 
         const allStreams = [];
+        const seenStreamUrls = new Set();
         const masterSubsMap = new Map();
 
         for (let i = 0; i < queryResults.length; i++) {
@@ -555,7 +606,10 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
 
                 if (Array.isArray(streams)) {
                     for (let s of streams) {
-                        allStreams.push(s);
+                        if (s && s.url && /^https?:\/\//i.test(s.url) && !seenStreamUrls.has(s.url)) {
+                            seenStreamUrls.add(s.url);
+                            allStreams.push(s);
+                        }
                     }
                 }
 
@@ -577,21 +631,6 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
                 stream.subtitles = aggregatedSubtitles;
             }
         }
-
-function getStreamRank(s, meta) {
-    var rank = 0;
-    var q = (s.quality || '').toLowerCase();
-    if (q.indexOf('4k') >= 0 || q.indexOf('2160') >= 0) rank += 400;
-    else if (q.indexOf('1080') >= 0) rank += 300;
-    else if (q.indexOf('720') >= 0) rank += 200;
-    else if (q.indexOf('480') >= 0) rank += 100;
-
-    if (meta && meta.isAnime) {
-        if (s.language === 'ja' || (s.name && s.name.indexOf('[JPN]') >= 0)) rank += 500;
-        if (s.language === 'multi' || (s.name && s.name.indexOf('[MULTI]') >= 0)) rank += 350;
-    }
-    return rank;
-}
 
         allStreams.sort(function (a, b) {
             return getStreamRank(b, meta) - getStreamRank(a, meta);
