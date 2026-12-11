@@ -560,6 +560,29 @@
       }
     }
 
+    // 1b. Match explicit "Season N" entries even when TMDB names the season
+    // only as "Season 2" rather than an arc title.
+    var seasonNumberMatch = String(season || '').match(/\d+/);
+    var seasonNumber = seasonNumberMatch ? seasonNumberMatch[0] : '';
+    if (seasonNumber) {
+      for (var sn = 0; sn < orderedSeasons.length; sn++) {
+        var seasonEntryTitle = normalizeTitle(orderedSeasons[sn].title || orderedSeasons[sn].name || '');
+        var seasonEntryTitleJp = normalizeTitle(orderedSeasons[sn].title_jp || orderedSeasons[sn].title_romaji || '');
+        var ordinalSeasonLabels = {
+          '2': '2nd season',
+          '3': '3rd season',
+          '4': '4th season',
+          '5': '5th season'
+        };
+        var ordinalLabel = ordinalSeasonLabels[seasonNumber] || '';
+        if (seasonEntryTitle.indexOf('season ' + seasonNumber) !== -1 ||
+            (ordinalLabel && (seasonEntryTitle.indexOf(ordinalLabel) !== -1 || seasonEntryTitleJp.indexOf(ordinalLabel) !== -1)) ||
+            seasonEntryTitleJp.indexOf('season ' + seasonNumber) !== -1) {
+          return { animeId: orderedSeasons[sn].id, episodeNumber: relEp };
+        }
+      }
+    }
+
     // 2. Map cumulative absolute episode across AniFam's ordered season entries
     var runningTotal = 0;
     for (var k = 0; k < orderedSeasons.length; k++) {
@@ -1035,6 +1058,21 @@
           var detail = pair[0];
           var seasonCtx = pair[1];
           if (!detail || !detail.id) return [];
+
+          if (!Array.isArray(detail.seasons) || detail.seasons.length === 0) {
+            detail.seasons = [];
+          }
+          if (Array.isArray(detail.related)) {
+            detail.related.forEach(function (related) {
+              if (!related || !related.id) return;
+              var relatedType = String(related.type || '').toLowerCase();
+              if (relatedType && relatedType !== 'tv' && relatedType !== 'ona') return;
+              var alreadyAdded = detail.seasons.some(function (entry) {
+                return entry && Number(entry.id) === Number(related.id);
+              });
+              if (!alreadyAdded) detail.seasons.push(related);
+            });
+          }
 
           var target = resolveTargetAnimeAndEpisode(detail, season, episode, seasonCtx, type);
           return aniFamRequest('GET', 'api/v1/app/anime/' + encodeURIComponent(target.animeId) + '/episodes')

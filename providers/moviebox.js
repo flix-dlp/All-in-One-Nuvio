@@ -1219,6 +1219,10 @@
   function buildMediaHeaders(url, signCookie, signHeaderKey, mediaReferer, mediaOrigin) {
     var id = getSessionIdentity();
     var isAdaptive = /\.(mpd|m3u8)(?:$|[?#])/i.test(String(url || ''));
+    var isDirectMp4 = /\.mp4(?:$|[?#])/i.test(String(url || ''));
+    if (isDirectMp4 && !signCookie && !mediaReferer) {
+      return {};
+    }
     var headers = {
       'User-Agent': (isAdaptive || mediaReferer)
         ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
@@ -1782,19 +1786,26 @@
           var sizeStr = formatBytes(entry.sizeBytes);
           var sizeDisplay = sizeStr || entry.format;
           var directTag = (isOpenDirect && resNeedsDirectTag[entry.resNum]) ? ' [Direct]' : '';
+          var streamHeaders = buildMediaHeaders(entry.url, entry.signCookie, entry.signHeaderKey, entry.mediaReferer, entry.mediaOrigin);
+          var mp4Filename = entry.format !== 'DASH' && entry.format !== 'HLS'
+            ? (details.title + titleSuffix + ' [' + audioMeta.label + '] ' + quality + '.mp4').replace(/[\\/:*?"<>|]+/g, '_')
+            : '';
 
           formatted.push({
             name: 'MovieBox | ' + audioMeta.label + ' • ' + badge + (sizeStr ? ' (' + sizeStr + ')' : '') + directTag + (entry.isPreview ? ' [Preview]' : ''),
             title: details.title + titleSuffix + ' [' + audioMeta.label + '] - MovieBox [' + quality + ' | ' + entry.format + ']',
             url: entry.url,
+            downloadUrl: entry.format !== 'DASH' && entry.format !== 'HLS' ? entry.url : undefined,
+            download: entry.format !== 'DASH' && entry.format !== 'HLS',
             quality: quality,
             size: sizeDisplay,
             type: entry.format === 'DASH' ? 'mpd' : (entry.format === 'HLS' ? 'm3u8' : 'mp4'),
             format: entry.format.toLowerCase(),
             provider: 'moviebox',
             language: audioMeta.code,
-            headers: buildMediaHeaders(entry.url, entry.signCookie, entry.signHeaderKey, entry.mediaReferer, entry.mediaOrigin),
+            headers: Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
             subtitles: mergedSubs,
+            behaviorHints: mp4Filename ? { filename: mp4Filename } : undefined,
             _resNum: entry.resNum,
             _sizeBytes: entry.sizeBytes,
             _langPriority: dubItem.langPriority || 20,
@@ -2002,6 +2013,28 @@
         if (!resolved || !resolved.bestMatch) {
           console.log('[MovieBox] No matching content found for TMDB: ' + cleanTmdbId);
           return [];
+        }
+        if (!isMovie && season > 1) {
+          var seasonQuery = resolved.details.title + ' Season ' + season;
+          return searchMovieBox(seasonQuery).then(function (seasonSubjects) {
+            var seasonMatch = null;
+            var seasonToken = 'season ' + season;
+            for (var si = 0; si < seasonSubjects.length; si++) {
+              var candidate = seasonSubjects[si];
+              if (!candidate || candidate.subjectType !== 2) continue;
+              var candTitle = normalizeTitle(candidate.title || '');
+              if (candTitle.indexOf(seasonToken) !== -1 ||
+                  candTitle.indexOf(normalizeTitle(resolved.details.title) + ' ' + seasonToken) !== -1) {
+                seasonMatch = candidate;
+                break;
+              }
+            }
+            if (seasonMatch) {
+              console.log('[MovieBox] Selected season-specific subject: ' + (seasonMatch.title || seasonMatch.subjectId));
+              return getStreamLinks(seasonMatch.subjectId, season, episode, resolved.details, cleanTmdbId, deadlineMs);
+            }
+            return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details, cleanTmdbId, deadlineMs);
+          });
         }
         return getStreamLinks(resolved.bestMatch.subjectId, season, episode, resolved.details, cleanTmdbId, deadlineMs);
       })
