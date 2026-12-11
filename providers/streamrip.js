@@ -166,11 +166,11 @@ function parseStreamripCards(html) {
     if (!html) return [];
     var cards = [];
     var seenHref = {};
-    var anchorRe = /<a[^>]+href="(\/get\?t=[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    var anchorRe = /<a[^>]+href="((?:https?:\/\/(?:www\.)?streamrip\.fun)?\/get\?t=[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
     var match;
 
     while ((match = anchorRe.exec(html)) !== null) {
-        var href = decodeHtmlEntities(match[1]);
+        var href = decodeHtmlEntities(match[1]).replace(/^https?:\/\/(?:www\.)?streamrip\.fun/i, '');
         if (!href || seenHref[href]) continue;
         seenHref[href] = true;
 
@@ -373,8 +373,8 @@ async function resolveAndValidateCard(card) {
     var getUrl = STREAMRIP_BASE_URL + card.href;
     var loc = '';
 
+    // Step 1: HEAD with manual redirect (cheap; works where the runtime exposes the Location header)
     try {
-        // HEAD with manual redirect extracts Location cleanly without transferring file bodies
         var res = await fetchWithRetry(getUrl, {
             method: 'HEAD',
             redirect: 'manual',
@@ -385,11 +385,21 @@ async function resolveAndValidateCard(card) {
             loc = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('location') || '') : '';
         } else if (res && (res.status === 200 || res.status === 206) && res.url && res.url.indexOf('streamrip.fun') < 0) {
             loc = res.url;
-        } else {
-            return null;
         }
-    } catch (e) {
-        return null;
+    } catch (e) {}
+
+    // Step 2 (fallback): some runtimes (e.g. React Native) ignore redirect:'manual' and follow it, and a HEAD
+    // on a presigned GET URL is rejected. Use a 1-byte ranged GET, let it follow redirects, and read the final URL.
+    if (!loc) {
+        try {
+            var res2 = await fetchWithRetry(getUrl, {
+                method: 'GET',
+                headers: { 'User-Agent': DEFAULT_UA, 'Range': 'bytes=0-0' }
+            }, 7000, 1);
+            if (res2 && (res2.status === 200 || res2.status === 206) && res2.url && res2.url.indexOf('streamrip.fun') < 0) {
+                loc = res2.url;
+            }
+        } catch (e) {}
     }
 
     if (!loc || !/^https?:\/\//i.test(loc)) return null;
@@ -443,7 +453,9 @@ async function resolveAndValidateCard(card) {
         type: fileMeta.ext,
         format: fileMeta.ext,
         provider: 'Streamrip',
-        language: langMeta.name
+        language: langMeta.name,
+        download: true,
+        downloadUrl: loc
     };
     if (fileMeta.filename) {
         streamObj.behaviorHints = { filename: fileMeta.filename };
