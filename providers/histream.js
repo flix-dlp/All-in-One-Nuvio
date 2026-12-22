@@ -9,8 +9,9 @@
  * attaches multi-language external subtitles, and exposes direct Android DownloadManager links.
  */
 
-var HISTREAM_BASE_URL = 'https://histream.lol';
-var HISTREAM_REFERER = 'https://histream.app/';
+var HISTREAM_HOSTS = ['https://histream.lol', 'https://histream.app'];
+var HISTREAM_BASE_URL = HISTREAM_HOSTS[0];
+var HISTREAM_REFERER = HISTREAM_BASE_URL + '/';
 
 var TMDB_PROXY_URL = 'https://db.wecollege.net/3';
 var TMDB_DIRECT_URL = 'https://api.themoviedb.org/3';
@@ -63,18 +64,39 @@ var SUB_LANGUAGE_MAP = {
 
 function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || 7000;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timeout (' + ms + 'ms)'));
         }, ms);
     });
     return Promise.race([
-        fetch(url, options || {}),
+        fetch(url, opts),
         timeoutPromise
     ]).then(function(res) {
         clearTimeout(timer);
         return res;
+    }, function(err) {
+        clearTimeout(timer);
+        throw err;
+    });
+}
+
+function readWithTimeout(promise, ms) {
+    var limit = ms || 6000;
+    var timer;
+    var tp = new Promise(function(_, reject) {
+        timer = setTimeout(function() {
+            reject(new Error('Body read timeout (' + limit + 'ms)'));
+        }, limit);
+    });
+    return Promise.race([Promise.resolve(promise), tp]).then(function(v) {
+        clearTimeout(timer);
+        return v;
     }, function(err) {
         clearTimeout(timer);
         throw err;
@@ -271,33 +293,37 @@ async function ensureSession(forceRefresh) {
     }
 
     inflightSessionPromise = (async function() {
-        try {
-            var res = await fetchWithTimeout(HISTREAM_BASE_URL + '/enter', {
-                method: 'GET',
-                redirect: 'manual',
-                headers: {
-                    'User-Agent': DEFAULT_UA,
-                    'Referer': HISTREAM_REFERER,
-                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+        var candidates = [HISTREAM_BASE_URL].concat(HISTREAM_HOSTS.filter(function(h) { return h !== HISTREAM_BASE_URL; }));
+        for (var i = 0; i < candidates.length; i++) {
+            var base = candidates[i];
+            try {
+                var res = await fetchWithTimeout(base + '/enter', {
+                    method: 'GET',
+                    redirect: 'manual',
+                    headers: {
+                        'User-Agent': DEFAULT_UA,
+                        'Referer': base + '/',
+                        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                    }
+                }, 7000);
+                var cookie = extractHsPassCookie(res && res.headers);
+                if (cookie) {
+                    HISTREAM_BASE_URL = base;
+                    HISTREAM_REFERER = base + '/';
+                    cachedCookie = cookie;
+                    cachedCookieAt = Date.now();
+                    return cachedCookie;
                 }
-            }, 8000);
-            var cookie = extractHsPassCookie(res && res.headers);
-            if (!cookie && res && res.status >= 300 && res.status < 400 && res.headers && typeof res.headers.get === 'function') {
-                cookie = extractHsPassCookie(res.headers);
-            }
-            if (cookie) {
-                cachedCookie = cookie;
-                cachedCookieAt = Date.now();
-            }
-            return cachedCookie;
-        } catch (e) {
-            return cachedCookie;
-        } finally {
-            inflightSessionPromise = null;
+            } catch (e) {}
         }
+        return cachedCookie;
     })();
 
-    return inflightSessionPromise;
+    try {
+        return await inflightSessionPromise;
+    } finally {
+        inflightSessionPromise = null;
+    }
 }
 
 async function fetchHiStreamJson(path, allowRetry) {
@@ -306,27 +332,29 @@ async function fetchHiStreamJson(path, allowRetry) {
         var headers = {
             'User-Agent': DEFAULT_UA,
             'Accept': 'application/json, text/plain, */*',
-            'Referer': HISTREAM_BASE_URL + '/'
+            'Referer': HISTREAM_REFERER
         };
         if (cookie) headers['Cookie'] = cookie;
 
-        var res = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8500);
-        if ((res.status === 401 || res.status === 403 || res.status === 302) && allowRetry !== false) {
+        var res = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8000);
+        if ((res.status === 401 || res.status === 403 || res.status === 404 || res.status === 302) && allowRetry !== false) {
             cookie = await ensureSession(true);
+            headers['Referer'] = HISTREAM_REFERER;
             if (cookie) headers['Cookie'] = cookie;
-            res = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8500);
+            res = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8000);
         }
 
         if (!res || !res.ok) return null;
-        var text = await res.text();
+        var text = await readWithTimeout(res.text(), 5000);
         var trimmed = String(text || '').trim();
         if (!trimmed || trimmed.charAt(0) === '<') {
             if (allowRetry !== false) {
                 cookie = await ensureSession(true);
+                headers['Referer'] = HISTREAM_REFERER;
                 if (cookie) headers['Cookie'] = cookie;
-                var retryRes = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8500);
+                var retryRes = await fetchWithTimeout(HISTREAM_BASE_URL + path, { headers: headers }, 8000);
                 if (!retryRes || !retryRes.ok) return null;
-                trimmed = String(await retryRes.text() || '').trim();
+                trimmed = String(await readWithTimeout(retryRes.text(), 5000) || '').trim();
                 if (!trimmed || trimmed.charAt(0) === '<') return null;
             } else {
                 return null;
@@ -714,7 +742,7 @@ async function probeDirectStream(url, fileHint) {
         }
 
         if (typeof res.arrayBuffer === 'function') {
-            var buf = await res.arrayBuffer();
+            var buf = await readWithTimeout(res.arrayBuffer(), 4500);
             if (!buf || buf.byteLength < 8) return null;
             var b = new Uint8Array(buf);
             // Reject HTML (<, <!, <h, <?), or JSON ({, [) masquerading as binary

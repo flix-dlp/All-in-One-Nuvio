@@ -22,8 +22,8 @@
   ];
 
   var H5_HOST_POOL = [
-    'https://123moviesfree.club',
-    'https://h5-api.aoneroom.com'
+    'https://h5-api.aoneroom.com',
+    'https://123moviesfree.club'
   ];
 
   var BOOTSTRAP_FALLBACK_URL =
@@ -486,21 +486,42 @@
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || REQUEST_TIMEOUT_MS;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function (_, reject) {
       timer = setTimeout(function () {
+        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
         reject(new Error('Request timeout (' + ms + 'ms)'));
       }, ms);
     });
-    return Promise.race([fetch(url, options), timeoutPromise]).then(
+    return Promise.race([fetch(url, opts), timeoutPromise]).then(
       function (res) {
         clearTimeout(timer);
+        if (res && ctrl) { try { res._abortCtrl = ctrl; } catch (e) {} }
         return res;
       },
       function (err) {
         clearTimeout(timer);
         throw err;
       }
+    );
+  }
+
+  function readWithTimeout(promise, ms, res) {
+    var timer;
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) {
+        timer = setTimeout(function () {
+          if (res && res._abortCtrl) { try { res._abortCtrl.abort(); } catch (e) {} }
+          reject(new Error('Body read timeout (' + ms + 'ms)'));
+        }, ms);
+      })
+    ]).then(
+      function (v) { clearTimeout(timer); return v; },
+      function (err) { clearTimeout(timer); throw err; }
     );
   }
 
@@ -570,7 +591,7 @@
         if (!res.ok) {
           return { ok: false, status: status, data: null, authError: false };
         }
-        return res.text().then(function (text) {
+        return readWithTimeout(res.text(), REQUEST_TIMEOUT_MS, res).then(function (text) {
           var parsedJson = null;
           try {
             parsedJson = JSON.parse(text);
@@ -658,7 +679,7 @@
       }
     }, 6000).then(function (res) {
       if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
-      return res.json();
+      return readWithTimeout(res.json(), 5000, res);
     });
   }
 
@@ -1263,7 +1284,7 @@
 
         function tryNextHost() {
           if (attemptIdx >= hostCount) {
-            h5DisabledUntil = Date.now() + 60000;
+            h5DisabledUntil = Date.now() + 10000;
             return Promise.resolve(null);
           }
           var offset = (activeH5HostIndex + attemptIdx) % H5_HOST_POOL.length;
@@ -1290,13 +1311,13 @@
               'x-source': 'moviebox',
               'Authorization': 'Bearer ' + bearerToken
             }
-          }, 3800).then(function (res) {
+          }, 5500).then(function (res) {
             if (!res) return tryNextHost();
             if (res.status === 401 && allowRefresh) {
               return ensureSession(true).then(function () { return attemptH5(false); });
             }
             if (!res.ok) return tryNextHost();
-            return res.text().then(function (text) {
+            return readWithTimeout(res.text(), 5500, res).then(function (text) {
               var parsed;
               try {
                 parsed = JSON.parse(text);
@@ -1594,7 +1615,7 @@
   }
 
   function isOpenCdnUrl(url) {
-    return /^https?:\/\/bcdn\d*\.hakunaymatata\.com\//i.test(String(url || ''));
+    return /^https?:\/\/bcdn[a-z0-9]*\.hakunaymatata\.com\//i.test(String(url || ''));
   }
 
   function appendResourceEntries(rawEntries, items, season, episode) {

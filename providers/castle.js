@@ -6696,13 +6696,17 @@ var CryptoJS = (function () {
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || REQUEST_TIMEOUT_MS;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function (_, reject) {
       timer = setTimeout(function () {
+        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
         reject(new Error('Request timeout (' + ms + 'ms)'));
       }, ms);
     });
-    return Promise.race([fetch(url, options), timeoutPromise]).then(
+    return Promise.race([fetch(url, opts), timeoutPromise]).then(
       function (res) {
         clearTimeout(timer);
         return res;
@@ -7051,16 +7055,27 @@ var CryptoJS = (function () {
         var sizeStr = formatSize(v.size);
         var sizeLabel = sizeStr ? ' (' + sizeStr + ')' : '';
         var streamName = label ? 'Castle ' + label + ' - ' + badge + sizeLabel : 'Castle - ' + badge + sizeLabel;
-        streams.push({
+        var isHls = /\.m3u8(?:$|[?#])/i.test(streamUrl);
+        var streamObj = {
           name: streamName,
           title: titleStr,
           url: streamUrl,
           quality: qNorm,
           size: sizeStr,
+          type: isHls ? 'm3u8' : 'mp4',
+          format: isHls ? 'hls' : 'mp4',
           headers: PLAYBACK_HEADERS,
           provider: 'castle',
           subtitles: subs
-        });
+        };
+        if (!isHls) {
+          streamObj.download = true;
+          streamObj.downloadUrl = streamUrl;
+          streamObj.behaviorHints = {
+            filename: (titleStr + ' ' + qNorm + '.mp4').replace(/[\\/:*?"<>|]+/g, '_')
+          };
+        }
+        streams.push(streamObj);
       });
     } else if (!hasAdultUrl(mainUrl)) {
       var sNorm = '720p';
@@ -7068,16 +7083,27 @@ var CryptoJS = (function () {
       var sSizeStr = formatSize(block.size);
       var sSizeLabel = sSizeStr ? ' (' + sSizeStr + ')' : '';
       var sName = label ? 'Castle ' + label + ' - ' + sBadge + sSizeLabel : 'Castle - ' + sBadge + sSizeLabel;
-      streams.push({
+      var mainIsHls = /\.m3u8(?:$|[?#])/i.test(mainUrl);
+      var mainObj = {
         name: sName,
         title: titleStr,
         url: mainUrl,
         quality: sNorm,
         size: sSizeStr,
+        type: mainIsHls ? 'm3u8' : 'mp4',
+        format: mainIsHls ? 'hls' : 'mp4',
         headers: PLAYBACK_HEADERS,
         provider: 'castle',
         subtitles: subs
-      });
+      };
+      if (!mainIsHls) {
+        mainObj.download = true;
+        mainObj.downloadUrl = mainUrl;
+        mainObj.behaviorHints = {
+          filename: (titleStr + ' ' + sNorm + '.mp4').replace(/[\\/:*?"<>|]+/g, '_')
+        };
+      }
+      streams.push(mainObj);
     }
 
     return streams;

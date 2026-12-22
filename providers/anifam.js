@@ -37,21 +37,42 @@
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || REQUEST_TIMEOUT_MS;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function (_, reject) {
       timer = setTimeout(function () {
+        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
         reject(new Error('Request timeout (' + ms + 'ms)'));
       }, ms);
     });
-    return Promise.race([fetch(url, options), timeoutPromise]).then(
+    return Promise.race([fetch(url, opts), timeoutPromise]).then(
       function (res) {
         clearTimeout(timer);
+        if (res && ctrl) { try { res._abortCtrl = ctrl; } catch (e) {} }
         return res;
       },
       function (err) {
         clearTimeout(timer);
         throw err;
       }
+    );
+  }
+
+  function readWithTimeout(promise, ms, res) {
+    var timer;
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) {
+        timer = setTimeout(function () {
+          if (res && res._abortCtrl) { try { res._abortCtrl.abort(); } catch (e) {} }
+          reject(new Error('Body read timeout (' + ms + 'ms)'));
+        }, ms);
+      })
+    ]).then(
+      function (v) { clearTimeout(timer); return v; },
+      function (err) { clearTimeout(timer); throw err; }
     );
   }
 
@@ -63,7 +84,7 @@
       }
     }, REQUEST_TIMEOUT_MS).then(function (res) {
       if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
-      return res.json();
+      return readWithTimeout(res.json(), 5000, res);
     });
   }
 
@@ -86,7 +107,7 @@
           }
           throw new Error('AniFam HTTP ' + status);
         }
-        return res.json();
+        return readWithTimeout(res.json(), 6000, res);
       })
       .catch(function (err) {
         if (attempts > 0 && !/AniFam HTTP 4(?!29)\d\d/.test(String(err && err.message))) {
@@ -798,7 +819,7 @@
     return fetchWithTimeout(url, { headers: headers || {} }, 3500)
       .then(function (res) {
         if (!res || !res.ok) return null;
-        return res.text();
+        return readWithTimeout(res.text(), 4000, res);
       })
       .then(function (text) {
         if (!text || text.indexOf('#EXTM3U') === -1) return null;

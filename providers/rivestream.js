@@ -149,18 +149,39 @@ function getLanguageInfo(code) {
 
 function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || 5500;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timeout (' + ms + 'ms)'));
         }, ms);
     });
     return Promise.race([
-        fetch(url, options || {}),
+        fetch(url, opts),
         timeoutPromise
     ]).then(function(res) {
         clearTimeout(timer);
         return res;
+    }, function(err) {
+        clearTimeout(timer);
+        throw err;
+    });
+}
+
+function readWithTimeout(promise, ms) {
+    var limit = ms || 4500;
+    var timer;
+    var tp = new Promise(function(_, reject) {
+        timer = setTimeout(function() {
+            reject(new Error('Body read timeout (' + limit + 'ms)'));
+        }, limit);
+    });
+    return Promise.race([Promise.resolve(promise), tp]).then(function(v) {
+        clearTimeout(timer);
+        return v;
     }, function(err) {
         clearTimeout(timer);
         throw err;
@@ -275,7 +296,7 @@ async function fetchTmdbJson(path) {
     function fetchOne(u) {
         return fetchWithTimeout(u, { headers: hdrs }, 6500).then(function(r) {
             if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 0));
-            return r.json();
+            return readWithTimeout(r.json(), 5000);
         });
     }
     return raceSuccess([fetchOne(proxyUrl), fetchOne(directUrl)]).catch(function() { return null; });
@@ -384,7 +405,7 @@ async function probeTargetPlayable(target, isMp4Hint) {
             var ct = String(mp4Res.headers && mp4Res.headers.get ? mp4Res.headers.get('content-type') : '').toLowerCase();
             if (ct.indexOf('text/html') >= 0 || ct.indexOf('application/json') >= 0) return false;
             if (typeof mp4Res.arrayBuffer === 'function') {
-                var mp4Buf = await mp4Res.arrayBuffer();
+                var mp4Buf = await readWithTimeout(mp4Res.arrayBuffer(), 4000);
                 if (mp4Buf && mp4Buf.byteLength >= 8) {
                     var mp4Bytes = new Uint8Array(mp4Buf);
                     if (mp4Bytes[0] === 0x89 && mp4Bytes[1] === 0x50 && mp4Bytes[2] === 0x4e && mp4Bytes[3] === 0x47) return false;
@@ -395,9 +416,9 @@ async function probeTargetPlayable(target, isMp4Hint) {
             return true;
         }
 
-        var mRes = await fetchWithTimeout(target.url, { method: 'GET', headers: hdrs }, 6000);
+        var mRes = await fetchWithTimeout(target.url, { method: 'GET', headers: hdrs }, 5200);
         if (!mRes || !mRes.ok) return false;
-        var mTxt = await mRes.text();
+        var mTxt = await readWithTimeout(mRes.text(), 4200);
         if (!mTxt || mTxt.indexOf('#EXTM3U') === -1) return false;
 
         var lines = mTxt.split(/\r?\n/);
@@ -420,9 +441,9 @@ async function probeTargetPlayable(target, isMp4Hint) {
         }
 
         if (firstChildPlaylist) {
-            var cRes = await fetchWithTimeout(firstChildPlaylist, { method: 'GET', headers: hdrs }, 5200);
+            var cRes = await fetchWithTimeout(firstChildPlaylist, { method: 'GET', headers: hdrs }, 4500);
             if (!cRes || !cRes.ok) return false;
-            var cTxt = await cRes.text();
+            var cTxt = await readWithTimeout(cRes.text(), 4000);
             if (!cTxt || cTxt.indexOf('#EXTM3U') === -1) return false;
             if (/#EXT-X-KEY:/i.test(cTxt)) hasKey = true;
             var cBase = cRes.url || firstChildPlaylist;
@@ -440,9 +461,9 @@ async function probeTargetPlayable(target, isMp4Hint) {
             var sRes = await fetchWithTimeout(firstSegUrl, {
                 method: 'GET',
                 headers: Object.assign({ 'Range': 'bytes=0-127' }, hdrs)
-            }, 5200);
+            }, 4500);
             if (!sRes || (!sRes.ok && sRes.status !== 206)) return false;
-            var ab = await sRes.arrayBuffer();
+            var ab = await readWithTimeout(sRes.arrayBuffer(), 4000);
             if (!ab || ab.byteLength < 8) return false;
             var bytes = new Uint8Array(ab);
             // Reject PNG header (\x89PNG) used by broken anti-bot CDNs that break ExoPlayer
@@ -612,7 +633,7 @@ async function fetchActiveProviders() {
     try {
         var res = await fetchWithTimeout(SCRAPPER_BASE_URL + '/api/providers', { headers: RIVE_API_HEADERS }, 3000);
         if (res && res.ok) {
-            var json = await res.json();
+            var json = await readWithTimeout(res.json(), 3000);
             var list = Array.isArray(json && json.data) ? json.data : (Array.isArray(json) ? json : []);
             var filtered = [];
             for (var i = 0; i < list.length; i++) {
@@ -638,7 +659,7 @@ async function fetchProviderResult(providerName, tmdbId, isMovie, season, episod
             if (!res) continue;
             if (res.status >= 400 && res.status < 500 && res.status !== 429) return null;
             if (!res.ok) continue;
-            var json = await res.json();
+            var json = await readWithTimeout(res.json(), 5500);
             var data = (json && json.data) ? json.data : json;
             if (!data || !Array.isArray(data.sources) || data.sources.length === 0) return null;
             var sources = data.sources.map(function(src) {
@@ -669,7 +690,7 @@ async function fetchRezeSubtitles(tmdbId, isMovie, season, episode) {
     try {
         var res = await fetchWithTimeout(url, { headers: RIVE_API_HEADERS }, 4000);
         if (!res || !res.ok) return [];
-        var json = await res.json();
+        var json = await readWithTimeout(res.json(), 4000);
         if (!json || json.status !== 'present' || !Array.isArray(json.subtitles)) return [];
         return json.subtitles.map(function(s) {
             return {
@@ -755,8 +776,12 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
 
         var sharedSubtitles = dedupAndLimitSubtitles(rawCaptions);
 
-        // Live-verify deduplicated master + child playlists + segment magic bytes in parallel
-        var verifiedList = await mapWithConcurrency(rawCandidates, 6, resolveAndValidateStream);
+        // Live-verify deduplicated master + child playlists + segment magic bytes in parallel with time budget
+        var probeDeadline = Date.now() + 14000;
+        var verifiedList = await mapWithConcurrency(rawCandidates.slice(0, 24), 6, function(cand) {
+            if (Date.now() >= probeDeadline) return Promise.resolve(null);
+            return resolveAndValidateStream(cand);
+        });
 
         var streams = [];
         var seenUrls = {};

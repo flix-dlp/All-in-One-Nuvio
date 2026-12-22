@@ -62,15 +62,19 @@ var cachedApiBase = DEFAULT_API_BASE;
 
 function safeFetch(url, options, timeoutMs) {
     timeoutMs = timeoutMs || 6000;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timed out (' + timeoutMs + 'ms): ' + url));
         }, timeoutMs);
     });
 
     return Promise.race([
-        fetch(url, options),
+        fetch(url, opts),
         timeoutPromise
     ]).then(function(res) {
         clearTimeout(timer);

@@ -29,11 +29,14 @@ var NXSHA_API_HEADERS = {
 
 var PRIORITY_SCRAPERS = [
     'streamflix',
+    'k4khdhub',
     'castle',
     'nitro',
+    'hdhub4u',
+    'moviesdrive',
+    'mahalala',
     'purstream',
     'watchout',
-    'mahalala',
     'bdxs',
     'vixolity',
     'ophim'
@@ -41,7 +44,11 @@ var PRIORITY_SCRAPERS = [
 
 var SKIPPED_SCRAPERS = {
     'showbox-online': true,
-    'awsind': true
+    'awsind': true,
+    'k4khdhub-direct': true,
+    'hdhub4u-direct': true,
+    'filmyfly-direct': true,
+    'movone': true
 };
 
 var NXSHA_REFERER_HOST_RE = /(?:alessiorizzo0127\.workers\.dev|itsnitrox\.tech|workers\.dev)/i;
@@ -330,55 +337,247 @@ function evpBytesToKey256(passwordStr, salt8) {
     return { key: d.slice(0, 32), iv: d.slice(32, 48) };
 }
 
+var NXSHA_V8_KEY = [
+    0xcc,0x83,0xd7,0xf7,0xd3,0xbd,0xf7,0xf6,0xdc,0x36,0xbf,0xa1,0x94,0xd9,0x38,0x13,
+    0xef,0xcc,0x8c,0x61,0x41,0x18,0x96,0xf9,0xdd,0x2b,0xf6,0xc1,0x90,0xe7,0x07,0xd9
+];
+var NXSHA_V8_AAD = utf8ToBytes('nxsha-route-token:v8');
+
+function rotl32(v, n) { return ((v << n) | (v >>> (32 - n))) >>> 0; }
+function u32le(b, off) {
+    return (b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24)) >>> 0;
+}
+function pushU32le(out, off, v) {
+    out[off] = v & 0xff;
+    out[off + 1] = (v >>> 8) & 0xff;
+    out[off + 2] = (v >>> 16) & 0xff;
+    out[off + 3] = (v >>> 24) & 0xff;
+}
+function chachaQuarterRound(s, a, b, c, d) {
+    s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl32(s[d] ^ s[a], 16);
+    s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl32(s[b] ^ s[c], 12);
+    s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl32(s[d] ^ s[a], 8);
+    s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl32(s[b] ^ s[c], 7);
+}
+function chacha20Block(keyWords, counter, nonceWords) {
+    var state = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+        keyWords[0], keyWords[1], keyWords[2], keyWords[3],
+        keyWords[4], keyWords[5], keyWords[6], keyWords[7],
+        counter >>> 0, nonceWords[0], nonceWords[1], nonceWords[2]
+    ];
+    var w = state.slice();
+    for (var i = 0; i < 10; i++) {
+        chachaQuarterRound(w, 0, 4, 8, 12); chachaQuarterRound(w, 1, 5, 9, 13);
+        chachaQuarterRound(w, 2, 6, 10, 14); chachaQuarterRound(w, 3, 7, 11, 15);
+        chachaQuarterRound(w, 0, 5, 10, 15); chachaQuarterRound(w, 1, 6, 11, 12);
+        chachaQuarterRound(w, 2, 7, 8, 13); chachaQuarterRound(w, 3, 4, 9, 14);
+    }
+    var out = new Array(64);
+    for (var j = 0; j < 16; j++) pushU32le(out, j * 4, (w[j] + state[j]) >>> 0);
+    return out;
+}
+function hchacha20Words(keyBytes, nonce16) {
+    var w = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+        u32le(keyBytes, 0), u32le(keyBytes, 4), u32le(keyBytes, 8), u32le(keyBytes, 12),
+        u32le(keyBytes, 16), u32le(keyBytes, 20), u32le(keyBytes, 24), u32le(keyBytes, 28),
+        u32le(nonce16, 0), u32le(nonce16, 4), u32le(nonce16, 8), u32le(nonce16, 12)
+    ];
+    for (var i = 0; i < 10; i++) {
+        chachaQuarterRound(w, 0, 4, 8, 12); chachaQuarterRound(w, 1, 5, 9, 13);
+        chachaQuarterRound(w, 2, 6, 10, 14); chachaQuarterRound(w, 3, 7, 11, 15);
+        chachaQuarterRound(w, 0, 5, 10, 15); chachaQuarterRound(w, 1, 6, 11, 12);
+        chachaQuarterRound(w, 2, 7, 8, 13); chachaQuarterRound(w, 3, 4, 9, 14);
+    }
+    return [w[0], w[1], w[2], w[3], w[12], w[13], w[14], w[15]];
+}
+function chacha20Xor(keyWords, counter, nonceWords, data) {
+    var out = new Array(data.length);
+    for (var off = 0; off < data.length; off += 64) {
+        var block = chacha20Block(keyWords, counter++, nonceWords);
+        var end = Math.min(64, data.length - off);
+        for (var i = 0; i < end; i++) out[off + i] = data[off + i] ^ block[i];
+    }
+    return out;
+}
+function bytesToLimbs13(bytes, hibit) {
+    var h = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    var acc = 0, bits = 0, idx = 0;
+    for (var i = 0; i < bytes.length; i++) {
+        acc += bytes[i] * Math.pow(2, bits);
+        bits += 8;
+        while (bits >= 13 && idx < 10) {
+            h[idx++] = acc & 0x1fff;
+            acc = Math.floor(acc / 8192);
+            bits -= 13;
+        }
+    }
+    if (hibit) acc += Math.pow(2, bits);
+    if (idx < 10) h[idx] = acc & 0x1fff;
+    return h;
+}
+function poly1305Tag(otk32, msgBytes) {
+    var rBytes = otk32.slice(0, 16);
+    rBytes[3] &= 15; rBytes[7] &= 15; rBytes[11] &= 15; rBytes[15] &= 15;
+    rBytes[4] &= 252; rBytes[8] &= 252; rBytes[12] &= 252;
+    var r = bytesToLimbs13(rBytes, false);
+    var r5 = [0, r[1] * 5, r[2] * 5, r[3] * 5, r[4] * 5, r[5] * 5, r[6] * 5, r[7] * 5, r[8] * 5, r[9] * 5];
+    var h = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (var off = 0; off < msgBytes.length; off += 16) {
+        var chunk = msgBytes.slice(off, Math.min(off + 16, msgBytes.length));
+        var m = bytesToLimbs13(chunk, true);
+        for (var i = 0; i < 10; i++) h[i] += m[i];
+        var d = new Array(10);
+        for (var k = 0; k < 10; k++) {
+            var sum = 0;
+            for (var j = 0; j <= k; j++) sum += h[j] * r[k - j];
+            for (var j2 = k + 1; j2 < 10; j2++) sum += h[j2] * r5[10 + k - j2];
+            d[k] = sum;
+        }
+        var c = 0;
+        for (var p = 0; p < 10; p++) {
+            var tot = d[p] + c;
+            c = Math.floor(tot / 8192);
+            h[p] = tot - c * 8192;
+        }
+        h[0] += c * 5;
+        c = Math.floor(h[0] / 8192);
+        h[0] -= c * 8192;
+        h[1] += c;
+    }
+    var fc = 0;
+    for (var f = 0; f < 10; f++) {
+        var ft = h[f] + fc;
+        fc = Math.floor(ft / 8192);
+        h[f] = ft - fc * 8192;
+    }
+    h[0] += fc * 5;
+    fc = Math.floor(h[0] / 8192);
+    h[0] -= fc * 8192;
+    h[1] += fc;
+
+    var g = h.slice();
+    g[0] += 5;
+    var gc = 0;
+    for (var gi = 0; gi < 10; gi++) {
+        var gt = g[gi] + gc;
+        gc = Math.floor(gt / 8192);
+        g[gi] = gt - gc * 8192;
+    }
+    if (gc > 0) h = g;
+    var mac = new Array(16);
+    var outAcc = 0, outBits = 0, bIdx = 0;
+    for (var hi = 0; hi < 10 && bIdx < 16; hi++) {
+        outAcc += h[hi] * Math.pow(2, outBits);
+        outBits += 13;
+        while (outBits >= 8 && bIdx < 16) {
+            mac[bIdx++] = outAcc & 0xff;
+            outAcc = Math.floor(outAcc / 256);
+            outBits -= 8;
+        }
+    }
+    var addC = 0;
+    for (var sIdx = 0; sIdx < 16; sIdx++) {
+        var sSum = mac[sIdx] + otk32[16 + sIdx] + addC;
+        mac[sIdx] = sSum & 0xff;
+        addC = sSum >>> 8;
+    }
+    return mac;
+}
+function aeadMacInput(aad, ct) {
+    var out = [];
+    for (var i = 0; i < aad.length; i++) out.push(aad[i]);
+    var rA = aad.length % 16;
+    if (rA) for (var pA = 0; pA < 16 - rA; pA++) out.push(0);
+    for (var j = 0; j < ct.length; j++) out.push(ct[j]);
+    var rC = ct.length % 16;
+    if (rC) for (var pC = 0; pC < 16 - rC; pC++) out.push(0);
+    function pushU64le(n) {
+        var lo = n >>> 0;
+        var hi = Math.floor(n / 4294967296) >>> 0;
+        for (var x = 0; x < 4; x++) out.push((lo >>> (x * 8)) & 0xff);
+        for (var y = 0; y < 4; y++) out.push((hi >>> (y * 8)) & 0xff);
+    }
+    pushU64le(aad.length);
+    pushU64le(ct.length);
+    return out;
+}
+function randomBytes(len) {
+    var arr = new Array(len);
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
+        var u8 = new Uint8Array(len);
+        crypto.getRandomValues(u8);
+        for (var i = 0; i < len; i++) arr[i] = u8[i];
+        return arr;
+    }
+    for (var j = 0; j < len; j++) arr[j] = Math.floor(Math.random() * 256);
+    return arr;
+}
+function xchachaEncryptPure(keyBytes, nonce24, aadBytes, ptBytes) {
+    var subWords = hchacha20Words(keyBytes, nonce24.slice(0, 16));
+    var n12Words = [0, u32le(nonce24, 16), u32le(nonce24, 20)];
+    var otk = chacha20Block(subWords, 0, n12Words).slice(0, 32);
+    var ct = chacha20Xor(subWords, 1, n12Words, ptBytes);
+    var tag = poly1305Tag(otk, aeadMacInput(aadBytes, ct));
+    return nonce24.concat(ct, tag);
+}
+function xchachaDecryptPure(keyBytes, aadBytes, fullBytes) {
+    if (!fullBytes || fullBytes.length < 40) return null;
+    var nonce24 = fullBytes.slice(0, 24);
+    var ct = fullBytes.slice(24, fullBytes.length - 16);
+    var tag = fullBytes.slice(fullBytes.length - 16);
+    var subWords = hchacha20Words(keyBytes, nonce24.slice(0, 16));
+    var n12Words = [0, u32le(nonce24, 16), u32le(nonce24, 20)];
+    var otk = chacha20Block(subWords, 0, n12Words).slice(0, 32);
+    var expected = poly1305Tag(otk, aeadMacInput(aadBytes, ct));
+    var diff = 0;
+    for (var i = 0; i < 16; i++) diff |= tag[i] ^ expected[i];
+    if (diff !== 0) return null;
+    return chacha20Xor(subWords, 1, n12Words, ct);
+}
+
 function encryptNxshaPayload(obj) {
     var enriched = Object.assign({}, obj, {
         _req_ts: Date.now(),
         _req_salt: Math.random().toString(36).substring(2, 12)
     });
     var plain = utf8ToBytes(JSON.stringify(enriched));
-    var padLen = 16 - (plain.length % 16);
-    for (var p = 0; p < padLen; p++) plain.push(padLen);
-
-    var salt = new Array(8);
-    for (var si = 0; si < 8; si++) salt[si] = Math.floor(Math.random() * 256);
-
-    var derived = evpBytesToKey256(NXSHA_AES_KEY, salt);
-    var rk = aes256KeyExpand(derived.key);
-    var prev = derived.iv.slice();
-    var out = [0x53, 0x61, 0x6c, 0x74, 0x65, 0x64, 0x5f, 0x5f].concat(salt); // "Salted__"
-
-    for (var i = 0; i < plain.length; i += 16) {
-        var block = new Array(16);
-        for (var j = 0; j < 16; j++) block[j] = plain[i + j] ^ prev[j];
-        var enc = aesEncryptBlock(block, rk);
-        for (var k = 0; k < 16; k++) out.push(enc[k]);
-        prev = enc;
-    }
-    return bytesToBase64Url(out);
+    var nonce = randomBytes(24);
+    var encrypted = xchachaEncryptPure(NXSHA_V8_KEY, nonce, NXSHA_V8_AAD, plain);
+    return 'v8.' + bytesToBase64Url(encrypted);
 }
 
-function decryptNxshaPayload(b64u) {
-    if (!b64u || typeof b64u !== 'string') return null;
+function decryptNxshaPayload(token) {
+    if (!token || typeof token !== 'string') return null;
     try {
-        var bytes = base64UrlToBytes(b64u);
-        if (bytes.length < 32) return null;
-        var salt = bytes.slice(8, 16);
-        var derived = evpBytesToKey256(NXSHA_AES_KEY, salt);
-        var rk = aes256KeyExpand(derived.key);
-        var prev = derived.iv.slice();
-        var plain = [];
-        for (var i = 16; i < bytes.length; i += 16) {
-            var cipherBlock = bytes.slice(i, i + 16);
-            if (cipherBlock.length < 16) break;
-            var decBlock = aesDecryptBlock(cipherBlock, rk);
-            for (var j = 0; j < 16; j++) plain.push(decBlock[j] ^ prev[j]);
-            prev = cipherBlock;
+        var json = null;
+        if (token.indexOf('v8.') === 0) {
+            var raw = base64UrlToBytes(token.slice(3));
+            var plainV8 = xchachaDecryptPure(NXSHA_V8_KEY, NXSHA_V8_AAD, raw);
+            if (!plainV8) return null;
+            json = JSON.parse(bytesToUtf8(plainV8));
+        } else {
+            var bytes = base64UrlToBytes(token);
+            if (bytes.length < 32) return null;
+            var salt = bytes.slice(8, 16);
+            var derived = evpBytesToKey256(NXSHA_AES_KEY, salt);
+            var rk = aes256KeyExpand(derived.key);
+            var prev = derived.iv.slice();
+            var plain = [];
+            for (var i = 16; i < bytes.length; i += 16) {
+                var cipherBlock = bytes.slice(i, i + 16);
+                if (cipherBlock.length < 16) break;
+                var decBlock = aesDecryptBlock(cipherBlock, rk);
+                for (var j = 0; j < 16; j++) plain.push(decBlock[j] ^ prev[j]);
+                prev = cipherBlock;
+            }
+            var pad = plain[plain.length - 1];
+            if (pad > 0 && pad <= 16 && pad <= plain.length) {
+                plain = plain.slice(0, plain.length - pad);
+            }
+            json = JSON.parse(bytesToUtf8(plain));
         }
-        var pad = plain[plain.length - 1];
-        if (pad > 0 && pad <= 16 && pad <= plain.length) {
-            plain = plain.slice(0, plain.length - pad);
-        }
-        var json = JSON.parse(bytesToUtf8(plain));
         if (json && typeof json === 'object') {
             delete json._req_ts;
             delete json._req_salt;
@@ -395,18 +594,39 @@ function decryptNxshaPayload(b64u) {
 
 function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || 6500;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timeout (' + ms + 'ms)'));
         }, ms);
     });
     return Promise.race([
-        fetch(url, options || {}),
+        fetch(url, opts),
         timeoutPromise
     ]).then(function(res) {
         clearTimeout(timer);
         return res;
+    }, function(err) {
+        clearTimeout(timer);
+        throw err;
+    });
+}
+
+function readWithTimeout(promise, ms) {
+    var limit = ms || 5500;
+    var timer;
+    var tp = new Promise(function(_, reject) {
+        timer = setTimeout(function() {
+            reject(new Error('Body read timeout (' + limit + 'ms)'));
+        }, limit);
+    });
+    return Promise.race([Promise.resolve(promise), tp]).then(function(v) {
+        clearTimeout(timer);
+        return v;
     }, function(err) {
         clearTimeout(timer);
         throw err;
@@ -534,7 +754,8 @@ function parseQualityAndLang(rawQuality, origLang, extraUrlHint) {
     var hasHindi = /\bhindi\b|\bhin\b/i.test(lower);
     var hasEnglish = /\benglish\b|\beng\b/i.test(lower);
     var langInfo;
-    if (/\bmulti\b|\bdual\b/i.test(lower) || (hasHindi && hasEnglish)) langInfo = LANGUAGE_MAP.multi;
+    if (hasHindi && hasEnglish) langInfo = { name: 'Hindi + English', tag: 'HIN · ENG', code: 'multi' };
+    else if (/\bmulti\b|\bdual\b/i.test(lower)) langInfo = LANGUAGE_MAP.multi;
     else if (hasHindi) langInfo = LANGUAGE_MAP.hindi;
     else if (/\btamil\b|\btam\b/i.test(lower)) langInfo = LANGUAGE_MAP.tamil;
     else if (/\btelugu\b|\btel\b/i.test(lower)) langInfo = LANGUAGE_MAP.telugu;
@@ -692,7 +913,12 @@ function buildProbeSpecs(src) {
     var rawUrl = String(src.url || '').trim();
     var orgUri = String(src.org_uri || '').trim();
     var declaredType = String(src.type || src.format || '').toLowerCase();
-    var isVideoFile = declaredType === 'mp4' || declaredType === 'mkv' || /\.(?:mp4|mkv)(?:$|\?)/i.test(rawUrl) || /\.(?:mp4|mkv)(?:$|\?)/i.test(orgUri);
+    var qualityHint = String(src.quality || src.label || src.name || '');
+    var isVideoFile = declaredType === 'mp4' || declaredType === 'mkv' ||
+        /\.(?:mp4|mkv)(?:$|\?)/i.test(rawUrl) || /\.(?:mp4|mkv)(?:$|\?)/i.test(orgUri) ||
+        /\.r2\.cloudflarestorage\.com/i.test(rawUrl) ||
+        /\b(?:Direct R2|HubCdn|MKV|MP4)\b/i.test(qualityHint) ||
+        /\b\d+(?:\.\d+)?\s*(?:GB|MB)\b/i.test(qualityHint);
     var explicitHdrs = (src.headers && typeof src.headers === 'object' && Object.keys(src.headers).length > 0) ? src.headers : null;
     var nxshaHdrs = { 'User-Agent': DEFAULT_UA, 'Referer': NXSHA_BASE_URL + '/', 'Origin': NXSHA_BASE_URL };
 
@@ -739,7 +965,7 @@ async function probePlayableSpec(spec) {
             }
 
             if (typeof vRes.arrayBuffer === 'function') {
-                var buf = await vRes.arrayBuffer();
+                var buf = await readWithTimeout(vRes.arrayBuffer(), 4500);
                 if (!buf || buf.byteLength < 8) return null;
                 var b = new Uint8Array(buf);
                 if (b[0] === 0x3c && (b[1] === 0x21 || b[1] === 0x68 || b[1] === 0x48)) return null;
@@ -758,11 +984,23 @@ async function probePlayableSpec(spec) {
             };
         }
 
-        // HLS playlist verification: fetch manifest + child playlist + first segment magic bytes
+        // HLS/DASH playlist verification: fetch manifest + child playlist + first segment magic bytes
         var mRes = await fetchWithTimeout(spec.url, { method: 'GET', headers: hdrs }, 5200);
         if (!mRes || !mRes.ok) return null;
-        var mTxt = await mRes.text();
-        if (!mTxt || mTxt.indexOf('#EXTM3U') === -1) return null;
+        var mCt = String(mRes.headers && mRes.headers.get ? mRes.headers.get('content-type') : '').toLowerCase();
+        var mTxt = await readWithTimeout(mRes.text(), 4500);
+        if (!mTxt) return null;
+        if (mCt.indexOf('dash+xml') >= 0 || mTxt.indexOf('<MPD') !== -1) {
+            return {
+                url: spec.url,
+                headers: spec.headerlessSafe ? null : outHeaders,
+                type: 'mpd',
+                format: 'mpd',
+                isDownloadable: false,
+                sizeStr: null
+            };
+        }
+        if (mTxt.indexOf('#EXTM3U') === -1) return null;
 
         var lines = mTxt.split(/\r?\n/);
         var firstChild = '';
@@ -786,7 +1024,7 @@ async function probePlayableSpec(spec) {
         if (firstChild) {
             var cRes = await fetchWithTimeout(firstChild, { method: 'GET', headers: hdrs }, 4800);
             if (!cRes || !cRes.ok) return null;
-            var cTxt = await cRes.text();
+            var cTxt = await readWithTimeout(cRes.text(), 4500);
             if (!cTxt || cTxt.indexOf('#EXTM3U') === -1) return null;
             if (/#EXT-X-KEY:/i.test(cTxt)) hasKey = true;
             var cBase = cRes.url || firstChild;
@@ -805,7 +1043,7 @@ async function probePlayableSpec(spec) {
                 headers: Object.assign({ 'Range': 'bytes=0-127' }, hdrs)
             }, 4800);
             if (!sRes || (!sRes.ok && sRes.status !== 206)) return null;
-            var sab = await sRes.arrayBuffer();
+            var sab = await readWithTimeout(sRes.arrayBuffer(), 4500);
             if (!sab || sab.byteLength < 8) return null;
             var sb = new Uint8Array(sab);
             if (sb[0] === 0x89 && sb[1] === 0x50 && sb[2] === 0x4e && sb[3] === 0x47) return null; // fake PNG
@@ -826,9 +1064,10 @@ async function probePlayableSpec(spec) {
     }
 }
 
-async function validateSource(entry) {
+async function validateSource(entry, deadline) {
     var specs = buildProbeSpecs(entry.src);
     for (var i = 0; i < specs.length; i++) {
+        if (deadline && i > 0 && Date.now() >= deadline) break;
         var validated = await probePlayableSpec(specs[i]);
         if (validated) {
             return { scraper: entry.scraper, src: entry.src, target: validated };
@@ -857,7 +1096,8 @@ async function fetchScraperList(meta, isMovie, season, episode) {
             var seen = {};
             list.forEach(function(s) {
                 if (!s || !s.scraper) return;
-                if (s.enabled === false || s.disabled === true || s.web_support === false) return;
+                if (s.enabled === false || s.disabled === true || s.isDisable === true) return;
+                if (s.web_support === false && s.dl_support !== true) return;
                 if (SKIPPED_SCRAPERS[s.scraper] || seen[s.scraper]) return;
                 seen[s.scraper] = true;
                 active.push(s.scraper);
@@ -887,9 +1127,9 @@ async function fetchScraperSources(scraper, meta, isMovie, season, episode) {
     try {
         var res = await fetchWithTimeout(NXSHA_BASE_URL + '/api/sources?q=' + encodeURIComponent(token), {
             headers: NXSHA_API_HEADERS
-        }, 7000);
+        }, 4500);
         if (!res || !res.ok) return null;
-        var json = await res.json();
+        var json = await readWithTimeout(res.json(), 3500);
         var dec = decryptNxshaPayload(json && json._hash);
         if (!dec || !Array.isArray(dec.sources) || dec.sources.length === 0) return null;
         var cleanSources = dec.sources.filter(function(s) {
@@ -935,34 +1175,66 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
             scrapers = scrapers.filter(function(sc) { return sc !== 'zoko'; });
         }
 
+        var totalDeadline = Date.now() + 17500;
         // Skip secondary slow embed wrapper if direct scrapers suffice
-        var maxScrapers = (extraArgs.maxScrapers && extraArgs.maxScrapers > 0) ? extraArgs.maxScrapers : 10;
-        var maxCandidates = (extraArgs.maxCandidates && extraArgs.maxCandidates > 0) ? extraArgs.maxCandidates : 16;
+        var maxScrapers = (extraArgs.maxScrapers && extraArgs.maxScrapers > 0) ? extraArgs.maxScrapers : 8;
+        var maxCandidates = (extraArgs.maxCandidates && extraArgs.maxCandidates > 0) ? extraArgs.maxCandidates : 14;
         scrapers = scrapers.filter(function(sc) { return !/^em-/.test(sc); }).slice(0, maxScrapers);
 
-        var sourceGroups = await mapWithConcurrency(scrapers, 5, function(sc) {
+        var sourceGroups = await mapWithConcurrency(scrapers, 8, function(sc) {
+            if (Date.now() >= totalDeadline - 5000) return Promise.resolve(null);
             return fetchScraperSources(sc, meta, isMovie, s, e);
         });
 
         var candidates = [];
         var seenUrl = {};
+        var perGroup = [];
         sourceGroups.forEach(function(grp) {
-            if (!grp) return;
+            if (!grp || !Array.isArray(grp.sources)) return;
+            var groupList = [];
             grp.sources.forEach(function(src) {
                 var key = String(src.org_uri || src.url).trim();
                 if (!key || seenUrl[key]) return;
                 seenUrl[key] = true;
-                candidates.push({ scraper: grp.scraper, src: src });
+                groupList.push({ scraper: grp.scraper, src: src });
             });
+            if (groupList.length > 0) perGroup.push(groupList);
         });
+
+        // Round-robin across scrapers so direct downloaders (streamflix, k4khdhub) and HLS (castle, nitro) all get probed
+        var round = 0;
+        var added = true;
+        while (added && candidates.length < maxCandidates) {
+            added = false;
+            for (var gi = 0; gi < perGroup.length && candidates.length < maxCandidates; gi++) {
+                if (round < perGroup[gi].length) {
+                    candidates.push(perGroup[gi][round]);
+                    added = true;
+                }
+            }
+            round++;
+        }
 
         if (candidates.length === 0) return [];
 
+        var probeDeadline = Math.min(totalDeadline, Date.now() + 10000);
+        var validResults = [];
+        var validateWork = mapWithConcurrency(candidates, 7, function(cand) {
+            if (Date.now() >= probeDeadline) return Promise.resolve(null);
+            return validateSource(cand, probeDeadline).then(function(hit) {
+                if (hit) validResults.push(hit);
+                return hit;
+            });
+        });
+        var remainingBudget = Math.max(1500, totalDeadline - Date.now());
+        var capPromise = new Promise(function(resolve) {
+            setTimeout(function() { resolve(validResults); }, remainingBudget);
+        });
         var settledAll = await Promise.all([
-            mapWithConcurrency(candidates.slice(0, maxCandidates), 5, validateSource),
+            Promise.race([validateWork, capPromise]),
             subsPromise
         ]);
-        var validatedList = settledAll[0] || [];
+        var validatedList = validResults.length > 0 ? validResults : (settledAll[0] || []);
         var sharedSubs = settledAll[1] || [];
 
         var epTag = !isMovie ? ('S' + String(s).padStart(2, '0') + 'E' + String(e).padStart(2, '0')) : '';

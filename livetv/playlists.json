@@ -1,0 +1,45 @@
+{
+  "name": "Live TV M3U Playlists",
+  "playlists": [
+    {
+      "id": "hindi",
+      "name": "Hindi Channels",
+      "url": "https://iptv-org.github.io/iptv/languages/hin.m3u"
+    },
+    {
+      "id": "india",
+      "name": "India (All)",
+      "url": "https://iptv-org.github.io/iptv/countries/in.m3u"
+    },
+    {
+      "id": "movies",
+      "name": "Movies TV",
+      "url": "https://iptv-org.github.io/iptv/categories/movies.m3u"
+    },
+    {
+      "id": "sports",
+      "name": "Sports",
+      "url": "https://iptv-org.github.io/iptv/categories/sports.m3u"
+    },
+    {
+      "id": "news",
+      "name": "News",
+      "url": "https://iptv-org.github.io/iptv/categories/news.m3u"
+    },
+    {
+      "id": "kids",
+      "name": "Kids & Cartoons",
+      "url": "https://iptv-org.github.io/iptv/categories/kids.m3u"
+    },
+    {
+      "id": "music",
+      "name": "Music",
+      "url": "https://iptv-org.github.io/iptv/categories/music.m3u"
+    },
+    {
+      "id": "english",
+      "name": "English Global",
+      "url": "https://iptv-org.github.io/iptv/languages/eng.m3u"
+    }
+  ]
+}

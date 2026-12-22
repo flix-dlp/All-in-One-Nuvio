@@ -9,14 +9,25 @@
       "description": "Direct Castle VIP Bollywood, Hollywood & TV series in 1080p with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv"],
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
       "filename": "providers/castle.js",
       "main": "providers/castle.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://img.icons8.com/color/96/castle.png",
-      "contentLanguage": ["hi", "en", "ta", "te"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te"
+      ]
     },
     {
       "id": "net77",
@@ -24,14 +35,30 @@
       "description": "Multi-OTT streaming provider aggregating adaptive master HLS streams from Netflix, Prime Video, and Hotstar with multi-audio",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/net77.js",
       "main": "providers/net77.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
+      "formats": [
+        "m3u8"
+      ],
       "logo": "https://net77.cc/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "es", "fr", "de", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "es",
+        "fr",
+        "de",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "bingr",
@@ -39,14 +66,26 @@
       "description": "Multi-source streaming provider for movies, TV shows, and anime aggregated from Bingr endpoints with multi-audio support",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/bingr.js",
       "main": "providers/bingr.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://img.icons8.com/color/96/film-reel.png",
-      "contentLanguage": ["en", "ja", "hi", "multi"]
+      "contentLanguage": [
+        "en",
+        "ja",
+        "hi",
+        "multi"
+      ]
     },
     {
       "id": "moviebox",
@@ -54,14 +93,30 @@
       "description": "MovieBox MP4 playback and direct downloads plus DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/moviebox.js",
       "main": "providers/moviebox.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mp4", "mpd"],
+      "formats": [
+        "mp4",
+        "mpd"
+      ],
       "logo": "https://img.icons8.com/color/96/clapperboard.png",
-      "contentLanguage": ["en", "hi", "ta", "te", "ml", "kn", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ml",
+        "kn",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "anifam",
@@ -69,14 +124,28 @@
       "description": "Direct AniFam 1080p Multi-Audio HLS streams for Anime Series & Movies (Japanese, English, Hindi, German, Multi-Audio & Subtitles)",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["anime", "tv", "movie"],
+      "supportedTypes": [
+        "anime",
+        "tv",
+        "movie"
+      ],
       "filename": "providers/anifam.js",
       "main": "providers/anifam.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
+      "formats": [
+        "m3u8"
+      ],
       "logo": "https://anifam.net/favicon.ico",
-      "contentLanguage": ["ja", "en", "hi", "de", "es", "fr", "multi"]
+      "contentLanguage": [
+        "ja",
+        "en",
+        "hi",
+        "de",
+        "es",
+        "fr",
+        "multi"
+      ]
     },
     {
       "id": "rivestream",
@@ -84,14 +153,30 @@
       "description": "Multi-server aggregator delivering adaptive HLS playback and direct MP4 streams/downloads with Multi-Audio and VTT subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/rivestream.js",
       "main": "providers/rivestream.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://www.rivestream.app/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "ja", "es", "fr", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ja",
+        "es",
+        "fr",
+        "multi"
+      ]
     },
     {
       "id": "streamrip",
@@ -99,14 +184,28 @@
       "description": "Direct Cloudflare R2 & Google Drive MKV/MP4 streams and downloads for movies, TV series, and anime with Multi-Audio",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/streamrip.js",
       "main": "providers/streamrip.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mkv", "mp4"],
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://streamrip.fun/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "vidbox",
@@ -114,14 +213,29 @@
       "description": "Direct Vidbox (vidbox.ac) multi-audio HLS streams and downloadable MKV/MP4 files for movies, TV shows & anime with Hindi, Tamil, Telugu, English & subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/vidbox.js",
       "main": "providers/vidbox.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mkv", "mp4"],
+      "formats": [
+        "m3u8",
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://vidbox.ac/icon-192x192.png",
-      "contentLanguage": ["hi", "en", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "histream",
@@ -129,14 +243,51 @@
       "description": "Direct Cloudflare R2 MKV/MP4 playback and downloads from HiStream (histream.lol) featuring Multi-Audio (Hindi, English, Dual Audio), TV series, Anime, and Indian shows like Bigg Boss with external subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/histream.js",
       "main": "providers/histream.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mkv", "mp4"],
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://histream.app/icon-192.png",
-      "contentLanguage": ["hi", "en", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
+    },
+    {
+      "id": "111477",
+      "name": "📁 111477 Direct (.mkv)",
+      "description": "111477 (a.111477.xyz / st.111477.xyz) direct 4K/1080p/720p MKV & MP4 streams for Movies & TV Series",
+      "version": "1.0.10",
+      "author": "Converted",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/11147710.js",
+      "main": "providers/11147710.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "multi"
+      ]
     }
   ],
   "providers": [
@@ -146,14 +297,25 @@
       "description": "Direct Castle VIP Bollywood, Hollywood & TV series in 1080p with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv"],
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
       "filename": "providers/castle.js",
       "main": "providers/castle.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://img.icons8.com/color/96/castle.png",
-      "contentLanguage": ["hi", "en", "ta", "te"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te"
+      ]
     },
     {
       "id": "net77",
@@ -161,14 +323,30 @@
       "description": "Multi-OTT streaming provider aggregating adaptive master HLS streams from Netflix, Prime Video, and Hotstar with multi-audio",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/net77.js",
       "main": "providers/net77.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
+      "formats": [
+        "m3u8"
+      ],
       "logo": "https://net77.cc/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "es", "fr", "de", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "es",
+        "fr",
+        "de",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "bingr",
@@ -176,14 +354,26 @@
       "description": "Multi-source streaming provider for movies, TV shows, and anime aggregated from Bingr endpoints with multi-audio support",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/bingr.js",
       "main": "providers/bingr.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://img.icons8.com/color/96/film-reel.png",
-      "contentLanguage": ["en", "ja", "hi", "multi"]
+      "contentLanguage": [
+        "en",
+        "ja",
+        "hi",
+        "multi"
+      ]
     },
     {
       "id": "moviebox",
@@ -191,14 +381,30 @@
       "description": "MovieBox MP4 playback and direct downloads plus DASH streams for movies, TV shows & anime with Multi-Audio and subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/moviebox.js",
       "main": "providers/moviebox.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mp4", "mpd"],
+      "formats": [
+        "mp4",
+        "mpd"
+      ],
       "logo": "https://img.icons8.com/color/96/clapperboard.png",
-      "contentLanguage": ["en", "hi", "ta", "te", "ml", "kn", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ml",
+        "kn",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "anifam",
@@ -206,14 +412,28 @@
       "description": "Direct AniFam 1080p Multi-Audio HLS streams for Anime Series & Movies (Japanese, English, Hindi, German, Multi-Audio & Subtitles)",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["anime", "tv", "movie"],
+      "supportedTypes": [
+        "anime",
+        "tv",
+        "movie"
+      ],
       "filename": "providers/anifam.js",
       "main": "providers/anifam.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
+      "formats": [
+        "m3u8"
+      ],
       "logo": "https://anifam.net/favicon.ico",
-      "contentLanguage": ["ja", "en", "hi", "de", "es", "fr", "multi"]
+      "contentLanguage": [
+        "ja",
+        "en",
+        "hi",
+        "de",
+        "es",
+        "fr",
+        "multi"
+      ]
     },
     {
       "id": "rivestream",
@@ -221,14 +441,30 @@
       "description": "Multi-server aggregator delivering adaptive HLS playback and direct MP4 streams/downloads with Multi-Audio and VTT subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/rivestream.js",
       "main": "providers/rivestream.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mp4"],
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
       "logo": "https://www.rivestream.app/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "ja", "es", "fr", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ja",
+        "es",
+        "fr",
+        "multi"
+      ]
     },
     {
       "id": "streamrip",
@@ -236,14 +472,28 @@
       "description": "Direct Cloudflare R2 & Google Drive MKV/MP4 streams and downloads for movies, TV series, and anime with Multi-Audio",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/streamrip.js",
       "main": "providers/streamrip.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mkv", "mp4"],
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://streamrip.fun/favicon.ico",
-      "contentLanguage": ["en", "hi", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "vidbox",
@@ -251,14 +501,29 @@
       "description": "Direct Vidbox (vidbox.ac) multi-audio HLS streams and downloadable MKV/MP4 files for movies, TV shows & anime with Hindi, Tamil, Telugu, English & subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/vidbox.js",
       "main": "providers/vidbox.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8", "mkv", "mp4"],
+      "formats": [
+        "m3u8",
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://vidbox.ac/icon-192x192.png",
-      "contentLanguage": ["hi", "en", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
     },
     {
       "id": "histream",
@@ -266,14 +531,51 @@
       "description": "Direct Cloudflare R2 MKV/MP4 playback and downloads from HiStream (histream.lol) featuring Multi-Audio (Hindi, English, Dual Audio), TV series, Anime, and Indian shows like Bigg Boss with external subtitles",
       "version": "2.1.0",
       "author": "ModFlix Team",
-      "supportedTypes": ["movie", "tv", "anime"],
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
       "filename": "providers/histream.js",
       "main": "providers/histream.js",
       "enabled": true,
       "hasSettings": false,
-      "formats": ["mkv", "mp4"],
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
       "logo": "https://histream.app/icon-192.png",
-      "contentLanguage": ["hi", "en", "ta", "te", "ja", "multi"]
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ta",
+        "te",
+        "ja",
+        "multi"
+      ]
+    },
+    {
+      "id": "111477",
+      "name": "📁 111477 Direct (.mkv)",
+      "description": "111477 (a.111477.xyz / st.111477.xyz) direct 4K/1080p/720p MKV & MP4 streams for Movies & TV Series",
+      "version": "1.0.10",
+      "author": "Converted",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/11147710.js",
+      "main": "providers/11147710.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "multi"
+      ]
     }
   ]
 }

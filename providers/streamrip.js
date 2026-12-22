@@ -24,19 +24,40 @@ var MAX_CANDIDATES_TO_RESOLVE = 8;
 var RESOLVE_BATCH_SIZE = 4;
 
 function fetchWithTimeout(url, options, timeoutMs) {
-    var ms = timeoutMs || 7000;
+    var ms = timeoutMs || 6000;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timeout (' + ms + 'ms)'));
         }, ms);
     });
     return Promise.race([
-        fetch(url, options || {}),
+        fetch(url, opts),
         timeoutPromise
     ]).then(function(res) {
         clearTimeout(timer);
         return res;
+    }, function(err) {
+        clearTimeout(timer);
+        throw err;
+    });
+}
+
+function readWithTimeout(promise, ms) {
+    var limit = ms || 5000;
+    var timer;
+    var tp = new Promise(function(_, reject) {
+        timer = setTimeout(function() {
+            reject(new Error('Body read timeout (' + limit + 'ms)'));
+        }, limit);
+    });
+    return Promise.race([Promise.resolve(promise), tp]).then(function(v) {
+        clearTimeout(timer);
+        return v;
     }, function(err) {
         clearTimeout(timer);
         throw err;
@@ -85,9 +106,9 @@ function qualityScore(q) {
 
 function hostReliabilityScore(serverName) {
     var lower = String(serverName || '').toLowerCase();
-    if (lower.indexOf('beacon') >= 0) return 300;
-    if (lower.indexOf('harbor') >= 0) return 240;
-    if (lower.indexOf('vault') >= 0) return 120;
+    if (lower.indexOf('beacon') >= 0) return 500;
+    if (lower.indexOf('harbor') >= 0) return 220;
+    if (lower.indexOf('vault') >= 0) return 60;
     return 80;
 }
 
@@ -373,29 +394,31 @@ async function resolveAndValidateCard(card) {
     var getUrl = STREAMRIP_BASE_URL + card.href;
     var loc = '';
 
-    // Step 1: HEAD with manual redirect (cheap; works where the runtime exposes the Location header)
+    // Step 1: HEAD with manual redirect (fast; works where the runtime exposes the Location header)
+    var needGetFallback = false;
     try {
-        var res = await fetchWithRetry(getUrl, {
+        var res = await fetchWithTimeout(getUrl, {
             method: 'HEAD',
             redirect: 'manual',
             headers: { 'User-Agent': DEFAULT_UA }
-        }, 6500, 1);
+        }, 4800);
 
         if (res && res.status >= 300 && res.status < 400) {
             loc = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('location') || '') : '';
         } else if (res && (res.status === 200 || res.status === 206) && res.url && res.url.indexOf('streamrip.fun') < 0) {
             loc = res.url;
+        } else if (res && (res.status === 200 || res.status === 405 || res.status === 0)) {
+            needGetFallback = true;
         }
     } catch (e) {}
 
-    // Step 2 (fallback): some runtimes (e.g. React Native) ignore redirect:'manual' and follow it, and a HEAD
-    // on a presigned GET URL is rejected. Use a 1-byte ranged GET, let it follow redirects, and read the final URL.
-    if (!loc) {
+    // Step 2 (fallback): some runtimes (e.g. React Native) ignore redirect:'manual' or reject HEAD
+    if (!loc && needGetFallback) {
         try {
-            var res2 = await fetchWithRetry(getUrl, {
+            var res2 = await fetchWithTimeout(getUrl, {
                 method: 'GET',
                 headers: { 'User-Agent': DEFAULT_UA, 'Range': 'bytes=0-0' }
-            }, 7000, 1);
+            }, 5000);
             if (res2 && (res2.status === 200 || res2.status === 206) && res2.url && res2.url.indexOf('streamrip.fun') < 0) {
                 loc = res2.url;
             }
@@ -403,7 +426,7 @@ async function resolveAndValidateCard(card) {
     }
 
     if (!loc || !/^https?:\/\//i.test(loc)) return null;
-    if (/[?&]via=lh3\b/i.test(loc) || /challenges\.cloudflare\.com/i.test(loc)) return null;
+    if (/[?&]via=lh3\b/i.test(loc) || /challenges\.cloudflare\.com/i.test(loc) || /hubcloud\.mov\/drive\//i.test(loc)) return null;
 
     var isR2 = /\.r2\.cloudflarestorage\.com/i.test(loc);
     var isGDrive = /video-downloads\.googleusercontent\.com/i.test(loc);
@@ -415,7 +438,7 @@ async function resolveAndValidateCard(card) {
         var mediaProbe = await fetchWithTimeout(loc, {
             method: 'GET',
             headers: { 'User-Agent': DEFAULT_UA, 'Range': 'bytes=0-63' }
-        }, 5000);
+        }, 4500);
         if (!mediaProbe || (mediaProbe.status !== 206 && mediaProbe.status !== 200)) return null;
         if (mediaProbe.headers && typeof mediaProbe.headers.get === 'function') {
             var mCt = String(mediaProbe.headers.get('content-type') || '').toLowerCase();
@@ -432,6 +455,15 @@ async function resolveAndValidateCard(card) {
                 if (totalMatch) resolvedSize = formatBytes(totalMatch[1]);
                 if (!resolvedSize) resolvedSize = formatBytes(mediaProbe.headers.get('content-length'));
             }
+        }
+        if (typeof mediaProbe.arrayBuffer === 'function') {
+            var buf = await readWithTimeout(mediaProbe.arrayBuffer(), 4000);
+            if (!buf || buf.byteLength < 8) return null;
+            var b = new Uint8Array(buf);
+            if (b[0] === 0x3c && (b[1] === 0x21 || b[1] === 0x68 || b[1] === 0x48)) return null;
+            if (b[0] === 0x7b) return null;
+            if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) fileMeta.ext = 'mkv';
+            else if (b.length >= 8 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) fileMeta.ext = 'mp4';
         }
         isRangeSeekable = !isGDrive && mediaProbe.status === 206;
     } catch (e) {
@@ -471,7 +503,9 @@ async function resolveAndValidateCard(card) {
 
 async function resolveCandidatesInBatches(candidates) {
     var out = [];
+    var deadline = Date.now() + 14000;
     for (var i = 0; i < candidates.length; i += RESOLVE_BATCH_SIZE) {
+        if (out.length > 0 && Date.now() >= deadline) break;
         var batch = candidates.slice(i, i + RESOLVE_BATCH_SIZE);
         var settled = await Promise.all(batch.map(resolveAndValidateCard));
         for (var j = 0; j < settled.length; j++) {
@@ -479,6 +513,28 @@ async function resolveCandidatesInBatches(candidates) {
         }
     }
     return out;
+}
+
+async function fetchPageHtmlWithRetry(pageUrl) {
+    for (var i = 0; i < 2; i++) {
+        try {
+            var pageRes = await fetchWithTimeout(pageUrl, { headers: PAGE_HEADERS }, 9000);
+            if (!pageRes || !pageRes.ok) {
+                if (pageRes && pageRes.status >= 500 && i === 0) {
+                    await new Promise(function(r) { setTimeout(r, 350); });
+                    continue;
+                }
+                return '';
+            }
+            var html = await readWithTimeout(pageRes.text(), 8500);
+            if (html) return html;
+        } catch (e) {
+            if (i === 0) {
+                await new Promise(function(r) { setTimeout(r, 350); });
+            }
+        }
+    }
+    return '';
 }
 
 async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
@@ -494,10 +550,7 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
             ? (STREAMRIP_BASE_URL + '/movie/' + cleanId)
             : (STREAMRIP_BASE_URL + '/tv/' + cleanId + '/' + s + '/' + e);
 
-        var pageRes = await fetchWithRetry(pageUrl, { headers: PAGE_HEADERS }, 10000, 2);
-        if (!pageRes || !pageRes.ok) return [];
-
-        var html = await pageRes.text();
+        var html = await fetchPageHtmlWithRetry(pageUrl);
         if (!html || /cf-turnstile|turnstile\.render/i.test(html)) return [];
 
         var allCards = parseStreamripCards(html);

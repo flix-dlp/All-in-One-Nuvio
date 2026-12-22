@@ -66,16 +66,20 @@ function getLanguageInfo(code) {
 
 async function fetchWithTimeout(url, options, timeoutMs) {
     timeoutMs = timeoutMs || 5000;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = Object.assign({}, options || {});
+    if (ctrl && !opts.signal) opts.signal = ctrl.signal;
     var timer;
     var timeoutPromise = new Promise(function(_, reject) {
         timer = setTimeout(function() {
+            if (ctrl) { try { ctrl.abort(); } catch (e) {} }
             reject(new Error('Request timeout (' + timeoutMs + 'ms)'));
         }, timeoutMs);
     });
 
     try {
         var res = await Promise.race([
-            fetch(url, options),
+            fetch(url, opts),
             timeoutPromise
         ]);
         clearTimeout(timer);
@@ -593,10 +597,10 @@ async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
 
         // Query providers in parallel with safe individual timeouts
         const queryPromises = [
-            queryVidbolt(activeId, mediaType, season, episode, meta, 5000),
-            queryPunkflix(activeId, mediaType, season, episode, meta, 9000),
-            queryFlikhub(activeId, mediaType, season, episode, meta, 5000),
-            queryFilmu(activeId, mediaType, season, episode, meta, 5000)
+            queryVidbolt(activeId, mediaType, season, episode, meta, 4000),
+            queryPunkflix(activeId, mediaType, season, episode, meta, 8500),
+            queryFlikhub(activeId, mediaType, season, episode, meta, 3500),
+            queryFilmu(activeId, mediaType, season, episode, meta, 3500)
         ];
 
         const queryResults = await Promise.allSettled(queryPromises);

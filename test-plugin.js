@@ -20,10 +20,11 @@ const rivestream = require('./providers/rivestream.js');
 const streamrip = require('./providers/streamrip.js');
 const vidbox = require('./providers/vidbox.js');
 const histream = require('./providers/histream.js');
+const p111477 = require('./providers/11147710.js');
 
 async function testAll() {
   console.log('====================================================');
-  console.log('🚀 TESTING ALL 9 PROVIDERS (CASTLE, NET77, BINGR, MOVIEBOX, ANIFAM, RIVESTREAM, STREAMRIP, VIDBOX, HISTREAM)');
+  console.log('🚀 TESTING ALL 10 PROVIDERS (CASTLE, NET77, BINGR, MOVIEBOX, ANIFAM, RIVESTREAM, STREAMRIP, VIDBOX, HISTREAM, 111477)');
   console.log('====================================================\n');
 
   // 1. Castle VIP
@@ -108,15 +109,26 @@ async function testAll() {
     console.error('❌ Vidbox error:', e.message);
   }
 
-  console.log('\n🧪 [8/8] Testing HiStream Provider (Interstellar - 157336):');
+  console.log('\n🧪 [8/9] Testing HiStream Provider (Interstellar - 157336):');
   try {
     const hsStreams = await histream.getStreams('157336', 'movie');
     console.log(`✅ HiStream returned ${hsStreams ? hsStreams.length : 0} streams (subs=${hsStreams?.[0]?.subtitles?.length || 0}):`);
     if (hsStreams && hsStreams.length > 0) {
-      hsStreams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.type}) - ${s.url.substring(0, 80)}`));
+      hsStreams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.type}, dl=${Boolean(s.downloadUrl)}) - ${s.url.substring(0, 80)}`));
     }
   } catch (e) {
     console.error('❌ HiStream error:', e.message);
+  }
+
+  console.log('\n🧪 [9/9] Testing 111477 Provider (Interstellar - 157336):');
+  try {
+    const p11Streams = await p111477.getStreams('157336', 'movie');
+    console.log(`✅ 111477 returned ${p11Streams ? p11Streams.length : 0} streams (subs=${p11Streams?.[0]?.subtitles?.length || 0}):`);
+    if (p11Streams && p11Streams.length > 0) {
+      p11Streams.slice(0, 3).forEach((s, i) => console.log(`   [${i + 1}] ${s.name} (${s.format || s.type}, dl=${Boolean(s.downloadUrl)}) - ${s.url.substring(0, 80)}`));
+    }
+  } catch (e) {
+    console.error('❌ 111477 error:', e.message);
   }
 
   // 5. TV Series test (From S01E01)
@@ -140,6 +152,8 @@ async function testAll() {
     console.log(`✅ HiStream returned ${hsFrom ? hsFrom.length : 0} streams for From S01E01`);
     const hsBiggBoss = await histream.getStreams('11436', 'tv', 20, 1);
     console.log(`✅ HiStream returned ${hsBiggBoss ? hsBiggBoss.length : 0} streams for Bigg Boss S20E01`);
+    const p11From = await p111477.getStreams('124364', 'tv', 1, 1);
+    console.log(`✅ 111477 returned ${p11From ? p11From.length : 0} streams for From S01E01`);
     const rvUser = await rivestream.getStreams('73223', 'tv', 2, 10);
     console.log(`✅ RiveStream returned ${rvUser ? rvUser.length : 0} streams for TMDB 73223 S02E10`);
     const srUser = await streamrip.getStreams('73223', 'tv', 2, 10);
