@@ -1,5 +1,5 @@
 /**
- * MovieBox Provider Plugin for Nuvio (v2.2.1 - Hermes-Safe BigInt-Free play/v2)
+ * MovieBox Provider Plugin for Nuvio (v2.2.2 - Hermes-Safe BigInt-Free play/v2)
  *
  * Uses officialmoviebox.com encrypted /wefeed-h5api-bff/subject/play/v2
  * with pure-JS Solinas P-256 ECDH / HKDF / HMAC / AES-256-GCM (ZERO BigInt,
@@ -1397,6 +1397,31 @@ var __MovieBoxNuvio = (() => {
   function norm(s) {
     return String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   }
+  function foldIndic(s) {
+    return norm(s).split(" ").filter(Boolean).map((w) => {
+      let x = w.replace(/^shree/, "sri").replace(/^shri/, "sri");
+      if (x.length >= 6 && x.endsWith("a")) x = x.slice(0, -1);
+      return x;
+    }).join(" ");
+  }
+  function buildSearchQueries(title) {
+    const clean = String(title || "").trim();
+    if (!clean) return [];
+    const queries = [clean];
+    const pushUnique = (q) => {
+      const t = q.trim();
+      if (t && !queries.includes(t)) queries.push(t);
+    };
+    const sriAlt = clean.replace(/\bshree\b/gi, "Sri").replace(/\bshri/gi, (m) => m[0] === "S" ? "Sri" : "sri");
+    const sriRamayanaAlt = sriAlt.replace(/\bramayan\b/gi, (m) => `${m}a`);
+    pushUnique(sriRamayanaAlt);
+    pushUnique(sriAlt);
+    const ramayanaAlt = clean.replace(/\bramayan\b/gi, (m) => `${m}a`);
+    pushUnique(ramayanaAlt);
+    const colonHead = clean.split(":")[0].trim();
+    if (colonHead && colonHead.length >= 4) pushUnique(colonHead);
+    return queries.slice(0, 3);
+  }
   function formatBytes(val) {
     const n = Number(val);
     if (!isFinite(n) || n <= 0) return "";
@@ -1443,10 +1468,17 @@ var __MovieBoxNuvio = (() => {
     else if (cleanCand.startsWith(cleanTarget + " ")) score += 65;
     else if (cleanCand.includes(cleanTarget)) score += 45;
     else {
-      const words = cleanTarget.split(" ").filter((w) => w.length > 1);
-      const hits = words.filter((w) => cleanCand.includes(w)).length;
-      if (!words.length || hits / words.length < 0.7) return -50;
-      score += Math.round(hits / words.length * 40);
+      const foldCand = foldIndic(cleanCand);
+      const foldTarget = foldIndic(cleanTarget);
+      if (foldTarget.length >= 6 && foldCand === foldTarget) score += 85;
+      else if (foldTarget.length >= 6 && foldCand.startsWith(foldTarget + " ")) score += 60;
+      else if (foldTarget.length >= 6 && foldCand.includes(foldTarget)) score += 45;
+      else {
+        const words = cleanTarget.split(" ").filter((w) => w.length > 1);
+        const hits = words.filter((w) => cleanCand.includes(w)).length;
+        if (!words.length || hits / words.length < 0.7) return -50;
+        score += Math.round(hits / words.length * 40);
+      }
     }
     const sType = Number(subj.subjectType || 0);
     if (isMovie && sType === 2) score -= 50;
@@ -1500,7 +1532,7 @@ var __MovieBoxNuvio = (() => {
     return __async(this, null, function* () {
       try {
         const r = yield fetchWithTimeout(`${BASE_URL}/web/searchResult?keyword=${encodeURIComponent(keyword)}`, {
-          headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
+          headers: { Cookie: "token=", "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
         }, 1e4);
         if (!r.ok) return [];
         const html = yield r.text();
@@ -1623,8 +1655,13 @@ var __MovieBoxNuvio = (() => {
         const ep = isMovie ? 0 : parseInt(episode, 10) || 1;
         const meta = yield resolveMetadata(tmdbId, isMovie, extraArgs);
         if (!meta.title) return [];
-        const candidates = yield searchWeb(meta.title);
-        const scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 35).sort((a, b) => b.score - a.score);
+        const queries = buildSearchQueries(meta.title);
+        let scored = [];
+        for (const q of queries) {
+          const candidates = yield searchWeb(q);
+          scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 35).sort((a, b) => b.score - a.score);
+          if (scored.length) break;
+        }
         if (!scored.length) return [];
         const best = scored[0].s;
         const targets = [];
@@ -1636,7 +1673,7 @@ var __MovieBoxNuvio = (() => {
         };
         try {
           const dr = yield fetchWithTimeout(`${BASE_URL}/moviesDetail/${best.detailPath}`, {
-            headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
+            headers: { Cookie: "token=", "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
           }, 1e4);
           if (dr.ok) {
             const detail = findDetail(extractNuxtJson(yield dr.text()));
