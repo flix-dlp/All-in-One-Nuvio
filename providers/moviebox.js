@@ -1,9 +1,11 @@
 /**
- * MovieBox Provider Plugin for Nuvio (v2.2.3 - Hermes-Safe BigInt-Free play/v2)
+ * MovieBox Provider Plugin for Nuvio (v2.2.4 - Hermes-Safe h5-api Search + play/v2 + TV BFF Fallback)
  *
- * Uses officialmoviebox.com encrypted /wefeed-h5api-bff/subject/play/v2
- * with pure-JS Solinas P-256 ECDH / HKDF / HMAC / AES-256-GCM (ZERO BigInt,
- * ZERO URLSearchParams, ZERO external deps). Filters out 15m preview clips.
+ * Uses h5-api.aoneroom.com /wefeed-h5api-bff/subject/search + /detail (movieboxhd.net origin,
+ * guest Bearer token), encrypted /wefeed-h5api-bff/subject/play/v2 (officialmoviebox.com ->
+ * h5-api.aoneroom.com) with pure-JS Solinas P-256 ECDH / HKDF / HMAC / AES-256-GCM, and
+ * tv.aoneroom.com /wefeed-tv-bff/subject/play-info/v2 fallback (ZERO BigInt, ZERO URLSearchParams,
+ * ZERO external deps). Filters out anti-piracy trap/placeholder and 15m preview clips.
  */
 var __MovieBoxNuvio = (() => {
   var __defProp = Object.defineProperty;
@@ -73,7 +75,7 @@ var __MovieBoxNuvio = (() => {
     });
   };
 
-  // ../../.gemini/antigravity-cli/brain/ad04cf59-2e8b-4a94-9ea6-9c1be94ad6ea/scratch/moviebox-nuvio-entry.ts
+  // ../../.gemini/antigravity-cli/brain/586a51bf-591b-428c-b2fb-8980035e6cc1/scratch/moviebox-nuvio-entry.ts
   var moviebox_nuvio_entry_exports = {};
   __export(moviebox_nuvio_entry_exports, {
     getStreams: () => getStreams
@@ -1266,12 +1268,1054 @@ var __MovieBoxNuvio = (() => {
     });
   }
 
-  // ../../.gemini/antigravity-cli/brain/ad04cf59-2e8b-4a94-9ea6-9c1be94ad6ea/scratch/moviebox-nuvio-entry.ts
+  // vega-providers/providers/extractors/crypto.ts
+  var B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function utf8ToBytes(str) {
+    const out = [];
+    const s = String(str != null ? str : "");
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 128) {
+        out.push(c);
+      } else if (c < 2048) {
+        out.push(192 | c >> 6, 128 | c & 63);
+      } else if (c >= 55296 && c <= 56319 && i + 1 < s.length) {
+        const c2 = s.charCodeAt(++i);
+        const cp = 65536 + ((c & 1023) << 10 | c2 & 1023);
+        out.push(
+          240 | cp >> 18,
+          128 | cp >> 12 & 63,
+          128 | cp >> 6 & 63,
+          128 | cp & 63
+        );
+      } else {
+        out.push(224 | c >> 12, 128 | c >> 6 & 63, 128 | c & 63);
+      }
+    }
+    return out;
+  }
+  function base64DecodeBytes(input) {
+    let clean = String(input || "").replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/=]/g, "");
+    while (clean.length % 4 !== 0) clean += "=";
+    const out = [];
+    for (let i = 0; i < clean.length; i += 4) {
+      const e1 = B64_CHARS.indexOf(clean.charAt(i));
+      const e2 = B64_CHARS.indexOf(clean.charAt(i + 1));
+      const e3 = clean.charAt(i + 2) === "=" ? -1 : B64_CHARS.indexOf(clean.charAt(i + 2));
+      const e4 = clean.charAt(i + 3) === "=" ? -1 : B64_CHARS.indexOf(clean.charAt(i + 3));
+      if (e1 < 0 || e2 < 0) break;
+      out.push(e1 << 2 | e2 >> 4);
+      if (e3 !== -1) out.push((e2 & 15) << 4 | e3 >> 2);
+      if (e4 !== -1) out.push((e3 & 3) << 6 | e4);
+    }
+    return out;
+  }
+  function base64EncodeBytes(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const b1 = bytes[i];
+      const has2 = i + 1 < bytes.length;
+      const has3 = i + 2 < bytes.length;
+      const b2 = has2 ? bytes[i + 1] : 0;
+      const b3 = has3 ? bytes[i + 2] : 0;
+      out += B64_CHARS.charAt(b1 >> 2);
+      out += B64_CHARS.charAt((b1 & 3) << 4 | b2 >> 4);
+      out += has2 ? B64_CHARS.charAt((b2 & 15) << 2 | b3 >> 6) : "=";
+      out += has3 ? B64_CHARS.charAt(b3 & 63) : "=";
+    }
+    return out;
+  }
+  var MD5_S = [
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21
+  ];
+  var MD5_K = [
+    3614090360,
+    3905402710,
+    606105819,
+    3250441966,
+    4118548399,
+    1200080426,
+    2821735955,
+    4249261313,
+    1770035416,
+    2336552879,
+    4294925233,
+    2304563134,
+    1804603682,
+    4254626195,
+    2792965006,
+    1236535329,
+    4129170786,
+    3225465664,
+    643717713,
+    3921069994,
+    3593408605,
+    38016083,
+    3634488961,
+    3889429448,
+    568446438,
+    3275163606,
+    4107603335,
+    1163531501,
+    2850285829,
+    4243563512,
+    1735328473,
+    2368359562,
+    4294588738,
+    2272392833,
+    1839030562,
+    4259657740,
+    2763975236,
+    1272893353,
+    4139469664,
+    3200236656,
+    681279174,
+    3936430074,
+    3572445317,
+    76029189,
+    3654602809,
+    3873151461,
+    530742520,
+    3299628645,
+    4096336452,
+    1126891415,
+    2878612391,
+    4237533241,
+    1700485571,
+    2399980690,
+    4293915773,
+    2240044497,
+    1873313359,
+    4264355552,
+    2734768916,
+    1309151649,
+    4149444226,
+    3174756917,
+    718787259,
+    3951481745
+  ];
+  function md5Bytes(inputBytes) {
+    const msg = inputBytes.slice();
+    const origBitLen = msg.length * 8;
+    msg.push(128);
+    while (msg.length % 64 !== 56) msg.push(0);
+    const lowBits = origBitLen >>> 0;
+    const highBits = Math.floor(origBitLen / 4294967296) >>> 0;
+    for (let b = 0; b < 4; b++) msg.push(lowBits >>> b * 8 & 255);
+    for (let b = 0; b < 4; b++) msg.push(highBits >>> b * 8 & 255);
+    let a0 = 1732584193;
+    let b0 = 4023233417;
+    let c0 = 2562383102;
+    let d0 = 271733878;
+    for (let offset = 0; offset < msg.length; offset += 64) {
+      const M = new Array(16);
+      for (let j = 0; j < 16; j++) {
+        const idx = offset + j * 4;
+        M[j] = msg[idx] | msg[idx + 1] << 8 | msg[idx + 2] << 16 | msg[idx + 3] << 24;
+      }
+      let A = a0;
+      let B = b0;
+      let C = c0;
+      let D = d0;
+      for (let i = 0; i < 64; i++) {
+        let F;
+        let g;
+        if (i < 16) {
+          F = B & C | ~B & D;
+          g = i;
+        } else if (i < 32) {
+          F = D & B | ~D & C;
+          g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+          F = B ^ C ^ D;
+          g = (3 * i + 5) % 16;
+        } else {
+          F = C ^ (B | ~D);
+          g = 7 * i % 16;
+        }
+        const sum = A + F + MD5_K[i] + M[g] | 0;
+        const s = MD5_S[i];
+        const rot = sum << s | sum >>> 32 - s;
+        A = D;
+        D = C;
+        C = B;
+        B = B + rot | 0;
+      }
+      a0 = a0 + A | 0;
+      b0 = b0 + B | 0;
+      c0 = c0 + C | 0;
+      d0 = d0 + D | 0;
+    }
+    const words = [a0, b0, c0, d0];
+    const digest = [];
+    for (let w = 0; w < 4; w++) {
+      digest.push(
+        words[w] & 255,
+        words[w] >>> 8 & 255,
+        words[w] >>> 16 & 255,
+        words[w] >>> 24 & 255
+      );
+    }
+    return digest;
+  }
+  function md5Hex(bytes) {
+    const d = md5Bytes(bytes);
+    let hex = "";
+    for (let i = 0; i < d.length; i++) {
+      const h = d[i].toString(16);
+      hex += h.length === 1 ? "0" + h : h;
+    }
+    return hex;
+  }
+  function hmacMd5Bytes(keyBytes, messageBytes) {
+    let k = keyBytes.slice();
+    if (k.length > 64) k = md5Bytes(k);
+    while (k.length < 64) k.push(0);
+    const oPad = new Array(64);
+    const iPad = new Array(64);
+    for (let i = 0; i < 64; i++) {
+      oPad[i] = k[i] ^ 92;
+      iPad[i] = k[i] ^ 54;
+    }
+    return md5Bytes(oPad.concat(md5Bytes(iPad.concat(messageBytes))));
+  }
+  var AES_SBOX2 = [
+    99,
+    124,
+    119,
+    123,
+    242,
+    107,
+    111,
+    197,
+    48,
+    1,
+    103,
+    43,
+    254,
+    215,
+    171,
+    118,
+    202,
+    130,
+    201,
+    125,
+    250,
+    89,
+    71,
+    240,
+    173,
+    212,
+    162,
+    175,
+    156,
+    164,
+    114,
+    192,
+    183,
+    253,
+    147,
+    38,
+    54,
+    63,
+    247,
+    204,
+    52,
+    165,
+    229,
+    241,
+    113,
+    216,
+    49,
+    21,
+    4,
+    199,
+    35,
+    195,
+    24,
+    150,
+    5,
+    154,
+    7,
+    18,
+    128,
+    226,
+    235,
+    39,
+    178,
+    117,
+    9,
+    131,
+    44,
+    26,
+    27,
+    110,
+    90,
+    160,
+    82,
+    59,
+    214,
+    179,
+    41,
+    227,
+    47,
+    132,
+    83,
+    209,
+    0,
+    237,
+    32,
+    252,
+    177,
+    91,
+    106,
+    203,
+    190,
+    57,
+    74,
+    76,
+    88,
+    207,
+    208,
+    239,
+    170,
+    251,
+    67,
+    77,
+    51,
+    133,
+    69,
+    249,
+    2,
+    127,
+    80,
+    60,
+    159,
+    168,
+    81,
+    163,
+    64,
+    143,
+    146,
+    157,
+    56,
+    245,
+    188,
+    182,
+    218,
+    33,
+    16,
+    255,
+    243,
+    210,
+    205,
+    12,
+    19,
+    236,
+    95,
+    151,
+    68,
+    23,
+    196,
+    167,
+    126,
+    61,
+    100,
+    93,
+    25,
+    115,
+    96,
+    129,
+    79,
+    220,
+    34,
+    42,
+    144,
+    136,
+    70,
+    238,
+    184,
+    20,
+    222,
+    94,
+    11,
+    219,
+    224,
+    50,
+    58,
+    10,
+    73,
+    6,
+    36,
+    92,
+    194,
+    211,
+    172,
+    98,
+    145,
+    149,
+    228,
+    121,
+    231,
+    200,
+    55,
+    109,
+    141,
+    213,
+    78,
+    169,
+    108,
+    86,
+    244,
+    234,
+    101,
+    122,
+    174,
+    8,
+    186,
+    120,
+    37,
+    46,
+    28,
+    166,
+    180,
+    198,
+    232,
+    221,
+    116,
+    31,
+    75,
+    189,
+    139,
+    138,
+    112,
+    62,
+    181,
+    102,
+    72,
+    3,
+    246,
+    14,
+    97,
+    53,
+    87,
+    185,
+    134,
+    193,
+    29,
+    158,
+    225,
+    248,
+    152,
+    17,
+    105,
+    217,
+    142,
+    148,
+    155,
+    30,
+    135,
+    233,
+    206,
+    85,
+    40,
+    223,
+    140,
+    161,
+    137,
+    13,
+    191,
+    230,
+    66,
+    104,
+    65,
+    153,
+    45,
+    15,
+    176,
+    84,
+    187,
+    22
+  ];
+  var AES_INV_SBOX = new Array(256);
+  for (let i = 0; i < 256; i++) AES_INV_SBOX[AES_SBOX2[i]] = i;
+
+  // vega-providers/providers/moviebox/webApi.ts
+  var H5_API_BASE = "https://h5-api.aoneroom.com";
+  var H5_ORIGIN = "https://movieboxhd.net";
+  var TV_API_BASE = "https://tv.aoneroom.com";
+  var DEFAULT_MOVIEBOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  var TV_GATEWAY_SECRET_B64 = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O";
+  var STOCK_CERT_SHA256 = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410";
+  var MOBILE_APP_ID = "4U01pxRu278GqCZKY9";
+  var MOBILE_VERSION_NAME = "4.0.03.0930.03";
+  var MOBILE_VERSION_CODE = 50020132;
+  var TRAP_URL_MARKERS = [
+    "macdn.aoneroom.com",
+    "b164fbfb43",
+    "80da52722e",
+    "1c7de0bd33",
+    "9a0461bc39",
+    "notice.mp4",
+    "please_update",
+    "update_app"
+  ];
+  var h5BearerCache = null;
+  var h5BearerInflight = null;
+  var tvBearerCache = null;
+  var tvBearerInflight = null;
+  function parseJsonSafe(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "object") return raw;
+    if (typeof raw === "string") {
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+  function getHeader(headers, target) {
+    if (!headers) return "";
+    const lower = target.toLowerCase();
+    if (typeof headers.get === "function") {
+      return String(headers.get(target) || headers.get(lower) || "");
+    }
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === lower) {
+        const v = headers[key];
+        return Array.isArray(v) ? String(v[0] || "") : String(v || "");
+      }
+    }
+    return "";
+  }
+  function buildH5ClientToken(nowMs = Date.now()) {
+    const seconds = String(Math.floor(nowMs / 1e3));
+    const reversed = seconds.split("").reverse().join("");
+    return `${seconds},${md5Hex(utf8ToBytes(reversed))}`;
+  }
+  function randomHex(len) {
+    const chars = "0123456789abcdef";
+    let out = "";
+    for (let i = 0; i < len; i++) {
+      out += chars.charAt(Math.floor(Math.random() * 16));
+    }
+    return out;
+  }
+  function randomUuid() {
+    return `${randomHex(8)}-${randomHex(4)}-4${randomHex(3)}-a${randomHex(3)}-${randomHex(12)}`;
+  }
+  function hasDrm(drm) {
+    if (drm == null || drm === false) return false;
+    if (typeof drm === "string") return drm.trim().length > 0;
+    return true;
+  }
+  function isMovieBoxTrapUrl(url) {
+    const lower = String(url || "").trim().toLowerCase();
+    if (!lower) return true;
+    if (lower.indexOf("/preview/") !== -1) return true;
+    for (let i = 0; i < TRAP_URL_MARKERS.length; i++) {
+      if (lower.indexOf(TRAP_URL_MARKERS[i]) !== -1) return true;
+    }
+    return false;
+  }
+  function isUsableMovieBoxStream(source, isSeries) {
+    if (!source || source.vipLocked || hasDrm(source.drm)) return false;
+    const url = String(source.url || "").trim();
+    if (!/^https:\/\//i.test(url) || isMovieBoxTrapUrl(url)) return false;
+    const dur = Number(source.duration || 0);
+    if (dur > 0 && (isSeries ? dur <= 120 : dur <= 960)) return false;
+    return true;
+  }
+  function baseMediaUrl(url) {
+    const q = String(url || "").indexOf("?");
+    return q >= 0 ? url.slice(0, q) : String(url || "");
+  }
+  function isUnauthorizedResponse(status, bodyText, json) {
+    if (status === 401) return true;
+    const code = Number(json == null ? void 0 : json.code);
+    if (code === 401 || code === 441) return true;
+    return /JWT token has expired/i.test(bodyText || String((json == null ? void 0 : json.message) || ""));
+  }
+  function httpRequest(method, url, headers, body, providerContext, signal, timeoutMs = 12e3) {
+    return __async(this, null, function* () {
+      if (providerContext == null ? void 0 : providerContext.axios) {
+        const res = method === "POST" ? yield providerContext.axios.post(url, body || "", {
+          headers,
+          signal,
+          timeout: timeoutMs,
+          validateStatus: () => true
+        }) : yield providerContext.axios.get(url, {
+          headers,
+          signal,
+          timeout: timeoutMs,
+          validateStatus: () => true
+        });
+        const text = typeof res.data === "string" ? res.data : res.data != null ? JSON.stringify(res.data) : "";
+        return {
+          status: res.status,
+          headers: res.headers,
+          text,
+          json: parseJsonSafe(res.data)
+        };
+      }
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let timer;
+      let timedOut = false;
+      const onParentAbort = () => {
+        if (ctrl) {
+          try {
+            ctrl.abort();
+          } catch (e) {
+          }
+        }
+      };
+      if (signal) {
+        if (signal.aborted) onParentAbort();
+        else if (typeof signal.addEventListener === "function") {
+          signal.addEventListener("abort", onParentAbort);
+        }
+      }
+      const opts = { method, headers };
+      if (method === "POST" && body !== void 0) opts.body = body;
+      if (ctrl) opts.signal = ctrl.signal;
+      try {
+        const tp = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (ctrl) {
+              try {
+                ctrl.abort();
+              } catch (e) {
+              }
+            }
+            reject(new Error(`Timeout ${timeoutMs}ms`));
+          }, timeoutMs);
+        });
+        const res = yield Promise.race([fetch(url, opts), tp]);
+        const text = yield res.text();
+        return {
+          status: res.status,
+          headers: res.headers,
+          text,
+          json: parseJsonSafe(text)
+        };
+      } catch (err) {
+        if (timedOut) throw err;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onParentAbort);
+        }
+      }
+    });
+  }
+  function fetchH5Bearer(userAgent, providerContext, signal, forceNew = false) {
+    return __async(this, null, function* () {
+      if (!forceNew && h5BearerCache && h5BearerCache.expiresAt > Date.now()) {
+        return h5BearerCache.token;
+      }
+      if (!forceNew && h5BearerInflight) return h5BearerInflight;
+      const task = (() => __async(null, null, function* () {
+        var _a;
+        try {
+          const res = yield httpRequest(
+            "GET",
+            `${H5_API_BASE}/wefeed-h5api-bff/home`,
+            {
+              Accept: "application/json",
+              "Content-Type": "application/json",
+              "X-Client-Info": JSON.stringify({ timezone: "Asia/Kolkata" }),
+              "X-Request-Lang": "en",
+              "x-site-domain": "",
+              Referer: `${H5_ORIGIN}/`,
+              Origin: H5_ORIGIN,
+              "User-Agent": userAgent || DEFAULT_MOVIEBOX_UA,
+              "X-Client-Token": buildH5ClientToken()
+            },
+            void 0,
+            providerContext,
+            signal,
+            1e4
+          );
+          if (res.status < 200 || res.status >= 300) return null;
+          const xUser = getHeader(res.headers, "x-user");
+          const token = (_a = parseJsonSafe(xUser)) == null ? void 0 : _a.token;
+          if (!token || typeof token !== "string") return null;
+          h5BearerCache = { token, expiresAt: Date.now() + 25 * 60 * 1e3 };
+          return token;
+        } catch (e) {
+          return null;
+        } finally {
+          h5BearerInflight = null;
+        }
+      }))();
+      if (!forceNew) h5BearerInflight = task;
+      return task;
+    });
+  }
+  function h5ApiJson(_0, _1) {
+    return __async(this, arguments, function* (method, pathWithQuery, options = {}) {
+      const ua = options.userAgent || DEFAULT_MOVIEBOX_UA;
+      let bearer = yield fetchH5Bearer(ua, options.providerContext, options.signal, false);
+      if (!bearer) return null;
+      const referer = options.detailPath ? `${H5_ORIGIN}/detail/${encodeURIComponent(options.detailPath)}` : `${H5_ORIGIN}/`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = yield httpRequest(
+          method,
+          `${H5_API_BASE}${pathWithQuery}`,
+          {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-Client-Info": JSON.stringify({ timezone: "Asia/Kolkata" }),
+            "X-Request-Lang": "en",
+            "x-site-domain": "",
+            Referer: referer,
+            Origin: H5_ORIGIN,
+            "User-Agent": ua,
+            Authorization: `Bearer ${bearer}`
+          },
+          options.body,
+          options.providerContext,
+          options.signal,
+          options.timeoutMs || 12e3
+        );
+        if (attempt === 0 && isUnauthorizedResponse(res.status, res.text, res.json)) {
+          h5BearerCache = null;
+          bearer = yield fetchH5Bearer(ua, options.providerContext, options.signal, true);
+          if (!bearer) return null;
+          continue;
+        }
+        if (res.status < 200 || res.status >= 300) return null;
+        return res.json;
+      }
+      return null;
+    });
+  }
+  function searchSubjectsH5(_0) {
+    return __async(this, arguments, function* (keyword, options = {}) {
+      var _a, _b;
+      const clean = String(keyword || "").trim();
+      if (!clean) return [];
+      try {
+        const json = yield h5ApiJson("POST", "/wefeed-h5api-bff/subject/search", {
+          body: JSON.stringify({
+            keyword: clean,
+            page: 1,
+            perPage: options.perPage || 24,
+            subjectType: options.subjectType || 0
+          }),
+          userAgent: options.userAgent,
+          providerContext: options.providerContext,
+          signal: options.signal,
+          timeoutMs: 1e4
+        });
+        if ((json == null ? void 0 : json.code) !== 0) return [];
+        const items = ((_a = json == null ? void 0 : json.data) == null ? void 0 : _a.items) || ((_b = json == null ? void 0 : json.data) == null ? void 0 : _b.list) || [];
+        return Array.isArray(items) ? items : [];
+      } catch (e) {
+        return [];
+      }
+    });
+  }
+  function getDetailH5(_0, _1) {
+    return __async(this, arguments, function* (detailPath, subjectId, options = {}) {
+      var _a;
+      try {
+        let qs = "";
+        if (detailPath) qs = `detailPath=${encodeURIComponent(detailPath)}`;
+        else if (subjectId) qs = `subjectId=${encodeURIComponent(subjectId)}`;
+        else return null;
+        const json = yield h5ApiJson("GET", `/wefeed-h5api-bff/detail?${qs}`, {
+          detailPath: detailPath || void 0,
+          userAgent: options.userAgent,
+          providerContext: options.providerContext,
+          signal: options.signal,
+          timeoutMs: 1e4
+        });
+        if ((json == null ? void 0 : json.code) !== 0 || !((_a = json == null ? void 0 : json.data) == null ? void 0 : _a.subject)) return null;
+        return {
+          subject: json.data.subject,
+          resource: json.data.resource || {}
+        };
+      } catch (e) {
+        return null;
+      }
+    });
+  }
+  function buildTvTrSignature(method, pathname, params, bodyStr, timestampMs) {
+    const sorted = params.slice().sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const qs = sorted.map(([k, v]) => `${k}=${v}`).join("&");
+    const resource = qs ? `${pathname}?${qs}` : pathname;
+    const bodyBytes = bodyStr ? utf8ToBytes(bodyStr) : [];
+    const bodyLen = bodyBytes.length ? String(bodyBytes.length) : "";
+    const bodyMd5 = bodyBytes.length ? md5Hex(bodyBytes.slice(0, 102400)) : "";
+    const canonical = [
+      method.toUpperCase(),
+      "application/json",
+      "application/json;charset=UTF-8",
+      bodyLen,
+      String(timestampMs),
+      bodyMd5,
+      resource
+    ].join("\n");
+    const keyBytes = base64DecodeBytes(TV_GATEWAY_SECRET_B64);
+    const sig = hmacMd5Bytes(keyBytes, utf8ToBytes(canonical));
+    return `${timestampMs}|2|${base64EncodeBytes(sig)}`;
+  }
+  function tvSignedRequest(method, pathname, params, bodyStr, token, providerContext, signal) {
+    return __async(this, null, function* () {
+      const nowMs = Date.now();
+      const tsStr = String(nowMs);
+      const host = "tv.aoneroom.com";
+      const allParams = params.slice();
+      if (!allParams.some(([k]) => k === "host")) allParams.push(["host", host]);
+      const query = allParams.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+      const url = `${TV_API_BASE}${pathname}?${query}`;
+      const sec = Math.floor(nowMs / 1e3);
+      const ms = String(nowMs % 1e3);
+      const paddedMs = ms.length === 1 ? "00" + ms : ms.length === 2 ? "0" + ms : ms;
+      const stamp = `${sec}${paddedMs}000${Math.floor(Math.random() * 999)}`;
+      const buildTag = `${stamp}.${md5Hex(utf8ToBytes(`${STOCK_CERT_SHA256}oneroom${stamp}`))}`;
+      const revTs = tsStr.split("").reverse().join("");
+      const clientInfo = {
+        package_name: "com.community.oneroom",
+        version_name: MOBILE_VERSION_NAME,
+        version_code: MOBILE_VERSION_CODE,
+        os: "android",
+        os_version: "13",
+        install_ch: "ps",
+        device_id: randomHex(32),
+        install_store: "ps",
+        gaid: randomUuid(),
+        brand: "Redmi",
+        model: "23078RKD5C",
+        system_language: "en",
+        net: "NETWORK_WIFI",
+        region: "IN",
+        timezone: "Asia/Kolkata",
+        sp_code: "40401",
+        "X-Play-Mode": "2",
+        "X-Client-Build": buildTag
+      };
+      const headers = {
+        "User-Agent": `com.community.oneroom/${MOBILE_VERSION_CODE} (Linux; U; Android 13; en_US; 23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)`,
+        Accept: "application/json",
+        "Content-Type": "application/json;charset=UTF-8",
+        "X-M-Version": MOBILE_VERSION_NAME,
+        "X-Sign-Version": "2.0",
+        appid: MOBILE_APP_ID,
+        region: "IN",
+        lang: "en",
+        os: "android",
+        "X-Timestamp": tsStr,
+        Referer: `${TV_API_BASE}/`,
+        "X-Client-Token": `${tsStr},${md5Hex(utf8ToBytes(revTs))}`,
+        "X-Client-Build": buildTag,
+        "x-tr-signature": buildTvTrSignature(method, pathname, allParams, bodyStr, nowMs),
+        "X-Play-Mode": "2",
+        "X-Client-Info": JSON.stringify(clientInfo),
+        "X-Client-Status": token ? "0" : "1"
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      return httpRequest(
+        method,
+        url,
+        headers,
+        method === "POST" ? bodyStr : void 0,
+        providerContext,
+        signal,
+        12e3
+      );
+    });
+  }
+  function fetchTvBearer(providerContext, signal, forceNew = false) {
+    return __async(this, null, function* () {
+      if (!forceNew && tvBearerCache && tvBearerCache.expiresAt > Date.now()) {
+        return tvBearerCache.token;
+      }
+      if (!forceNew && tvBearerInflight) return tvBearerInflight;
+      const task = (() => __async(null, null, function* () {
+        var _a, _b;
+        try {
+          const res = yield tvSignedRequest(
+            "POST",
+            "/wefeed-tv-bff/user/visitor-login",
+            [],
+            "{}",
+            null,
+            providerContext,
+            signal
+          );
+          const token = (_b = (_a = res.json) == null ? void 0 : _a.data) == null ? void 0 : _b.token;
+          if (res.status < 200 || res.status >= 300 || !token || typeof token !== "string") {
+            return null;
+          }
+          tvBearerCache = { token, expiresAt: Date.now() + 25 * 60 * 1e3 };
+          return token;
+        } catch (e) {
+          return null;
+        } finally {
+          tvBearerInflight = null;
+        }
+      }))();
+      if (!forceNew) tvBearerInflight = task;
+      return task;
+    });
+  }
+  function fetchTvBffFallback(subjectId, season, episode, isSeries, providerContext, signal) {
+    return __async(this, null, function* () {
+      var _a, _b;
+      if (!subjectId) return [];
+      try {
+        let token = yield fetchTvBearer(providerContext, signal, false);
+        if (!token) return [];
+        const params = [
+          ["subjectId", String(subjectId)],
+          ["se", isSeries && season > 0 ? String(season) : "0"],
+          ["ep", isSeries && episode > 0 ? String(episode) : "0"],
+          ["vipLevel", "1"],
+          ["isVip", "true"]
+        ];
+        let res = yield tvSignedRequest(
+          "GET",
+          "/wefeed-tv-bff/subject/play-info/v2",
+          params,
+          "",
+          token,
+          providerContext,
+          signal
+        );
+        if (isUnauthorizedResponse(res.status, res.text, res.json)) {
+          tvBearerCache = null;
+          token = yield fetchTvBearer(providerContext, signal, true);
+          if (!token) return [];
+          res = yield tvSignedRequest(
+            "GET",
+            "/wefeed-tv-bff/subject/play-info/v2",
+            params,
+            "",
+            token,
+            providerContext,
+            signal
+          );
+        }
+        if (res.status < 200 || res.status >= 300 || ((_a = res.json) == null ? void 0 : _a.code) !== 0) return [];
+        const d = ((_b = res.json) == null ? void 0 : _b.data) || {};
+        const raw = [
+          ...Array.isArray(d.streams) ? d.streams : [],
+          ...Array.isArray(d.resources) ? d.resources : []
+        ];
+        const usable = raw.filter((s) => isUsableMovieBoxStream(s, isSeries));
+        if (!usable.length) return [];
+        const urlResSet = /* @__PURE__ */ new Map();
+        for (const item of usable) {
+          const base = baseMediaUrl(String(item.url || ""));
+          const resLabel = String(item.resolutions || item.resolution || item.quality || "").replace(/p$/i, "").trim();
+          if (!urlResSet.has(base)) urlResSet.set(base, /* @__PURE__ */ new Set());
+          if (resLabel) urlResSet.get(base).add(resLabel);
+        }
+        const seen = /* @__PURE__ */ new Set();
+        const out = [];
+        for (const item of usable) {
+          const url = String(item.url || "").trim();
+          const base = baseMediaUrl(url);
+          if (!base || seen.has(base)) continue;
+          seen.add(base);
+          const claimedSet = urlResSet.get(base);
+          const isSameUrlMultiRes = Boolean(claimedSet && claimedSet.size > 1);
+          const rawRes = isSameUrlMultiRes ? "" : String(item.resolutions || item.resolution || item.quality || "").replace(/p$/i, "").trim();
+          const fmt = /\.mpd(\?|$)/i.test(url) ? "DASH" : /\.m3u8(\?|$)/i.test(url) ? "HLS" : String(item.format || "MP4").toUpperCase();
+          out.push({
+            format: fmt,
+            id: String(item.resourceId || item.id || ""),
+            url,
+            resolutions: rawRes,
+            duration: Number(item.duration || 0),
+            codecName: String(item.codecName || item.codec || ""),
+            size: item.size ? String(item.size) : void 0,
+            vipLocked: false,
+            isSameUrlMultiRes
+          });
+        }
+        return out;
+      } catch (e) {
+        return [];
+      }
+    });
+  }
+
+  // ../../.gemini/antigravity-cli/brain/586a51bf-591b-428c-b2fb-8980035e6cc1/scratch/moviebox-nuvio-entry.ts
   var BASE_URL = "https://officialmoviebox.com";
   var TMDB_PROXY_URL = "https://db.wecollege.net/3";
   var TMDB_DIRECT_URL = "https://api.themoviedb.org/3";
   var TMDB_API_KEY = "439c478a771f35c05022f9feabcca01c";
-  var DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  var DEFAULT_UA = DEFAULT_MOVIEBOX_UA;
   function fetchWithTimeout(url, options = {}, timeoutMs = 1e4) {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const opts = Object.assign({}, options);
@@ -1298,6 +2342,31 @@ var __MovieBoxNuvio = (() => {
         throw err;
       }
     );
+  }
+  function fetchPlayV2WithTimeout(apiBase, params, headers, timeoutMs = 15e3) {
+    return __async(this, null, function* () {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let timer;
+      const tp = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          if (ctrl) {
+            try {
+              ctrl.abort();
+            } catch (e) {
+            }
+          }
+          reject(new Error(`Timeout ${timeoutMs}ms`));
+        }, timeoutMs);
+      });
+      try {
+        return yield Promise.race([
+          fetchPlayV2(apiBase, params, headers, void 0, ctrl == null ? void 0 : ctrl.signal),
+          tp
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
   }
   function decodeNuxtData(values) {
     if (!Array.isArray(values) || values.length === 0) return null;
@@ -1360,12 +2429,11 @@ var __MovieBoxNuvio = (() => {
     function visit(cur) {
       if (!cur || typeof cur !== "object" || seenObj.has(cur)) return;
       seenObj.add(cur);
-      const obj = cur;
-      if (typeof obj.detailPath === "string" && obj.detailPath && typeof obj.title === "string" && obj.title) {
-        const k = `${obj.subjectId || ""}:${obj.detailPath}`;
+      if (typeof cur.detailPath === "string" && cur.detailPath && typeof cur.title === "string" && cur.title) {
+        const k = `${cur.subjectId || ""}:${cur.detailPath}`;
         if (!seenKey.has(k)) {
           seenKey.add(k);
-          found.push(obj);
+          found.push(cur);
         }
       }
       if (Array.isArray(cur)) {
@@ -1382,11 +2450,10 @@ var __MovieBoxNuvio = (() => {
     function visit(cur) {
       if (!cur || typeof cur !== "object" || seen.has(cur)) return null;
       seen.add(cur);
-      const o = cur;
-      if (o.subject && typeof o.subject === "object" && o.resource && typeof o.resource === "object") {
-        return o;
+      if (cur.subject && typeof cur.subject === "object" && cur.resource && typeof cur.resource === "object") {
+        return cur;
       }
-      for (const v of Object.values(o)) {
+      for (const v of Object.values(cur)) {
         const hit = visit(v);
         if (hit) return hit;
       }
@@ -1403,6 +2470,23 @@ var __MovieBoxNuvio = (() => {
       if (x.length >= 6 && x.endsWith("a")) x = x.slice(0, -1);
       return x;
     }).join(" ");
+  }
+  function stripTitleNoise(rawTitle) {
+    return String(rawTitle || "").replace(/\[[^\]]*\]/g, " ").replace(/\bS\d+\s*-\s*S?\d+\b/gi, " ").replace(/\bSeason\s*\d+\s*-\s*\d+\b/gi, " ").replace(/\bS\d+\b/gi, " ").replace(/\bSeason\s*\d+\b/gi, " ").replace(/\s+/g, " ").trim();
+  }
+  function parseSeasonTag(rawTitle) {
+    const rangeMatch = rawTitle.match(/\b(?:S|Season\s*)(\d+)\s*-\s*(?:S|Season\s*)?(\d+)\b/i);
+    if (rangeMatch) {
+      const a = Number(rangeMatch[1]);
+      const b = Number(rangeMatch[2]);
+      if (a > 0 && b >= a) return { min: a, max: b };
+    }
+    const singleMatch = rawTitle.match(/\b(?:S|Season\s*)(\d+)\b/i);
+    if (singleMatch) {
+      const n = Number(singleMatch[1]);
+      if (n > 0) return { min: n, max: n };
+    }
+    return null;
   }
   function buildSearchQueries(title) {
     const clean = String(title || "").trim();
@@ -1455,23 +2539,36 @@ var __MovieBoxNuvio = (() => {
     if (s.includes("480")) return 1;
     return 0;
   }
-  const STOP_WORDS = new Set(["the", "of", "a", "an", "and", "in", "on", "to", "for", "is", "at"]);
+  var STOP_WORDS = /* @__PURE__ */ new Set(["the", "of", "a", "an", "and", "in", "on", "to", "for", "is", "at"]);
   function scoreCandidate(subj, targetTitle, targetYear, isMovie, season) {
     const rawTitle = String(subj.title || "");
-    if (/\b(guitar|piano|cover|8d audio|ambient|session|lyrics|remix|ost|soundtrack|ringtone|trailer|teaser|full video|karaoke|slowed|reverb|edit|status|reaction)\b/i.test(rawTitle)) {
+    if (/\b(guitar|piano|cover|8d audio|ambient|session|lyrics|remix|ost|soundtrack|ringtone|trailer|teaser|full video|karaoke|slowed|reverb|edit|status|reaction|making of)\b/i.test(
+      rawTitle
+    )) {
       return -100;
     }
-    const cleanCand = norm(rawTitle.replace(/\[[^\]]*\]/g, " "));
+    const cleanCand = norm(stripTitleNoise(rawTitle));
     const cleanTarget = norm(targetTitle);
     if (!cleanCand || !cleanTarget) return -50;
     const sType = Number(subj.subjectType || 0);
     if (isMovie && sType === 2) return -100;
     if (!isMovie && sType === 1) return -100;
+    if (sType > 2) return -100;
     const tYear = Number(String(targetYear || "").slice(0, 4));
     const candYear = Number(String(subj.releaseDate || "").slice(0, 4));
     const hasYears = tYear >= 1900 && tYear <= 2100 && candYear >= 1900 && candYear <= 2100;
     const yearDiff = hasYears ? Math.abs(candYear - tYear) : -1;
-    if (isMovie && yearDiff >= 3) return -100;
+    const seasonTag = !isMovie ? parseSeasonTag(rawTitle) : null;
+    const exactSingleSeasonMatch = !isMovie && season > 1 && seasonTag !== null && seasonTag.min === season && seasonTag.max === season;
+    const inSeasonRange = !isMovie && season > 0 && seasonTag !== null && season >= seasonTag.min && season <= seasonTag.max;
+    if (isMovie && hasYears && yearDiff >= 3) return -100;
+    if (!isMovie && hasYears) {
+      if (exactSingleSeasonMatch) {
+        if (yearDiff > 15) return -100;
+      } else if (yearDiff >= 4) {
+        return -100;
+      }
+    }
     let score = 0;
     const wordBoundaryIncludes = (hay, needle) => (" " + hay + " ").includes(" " + needle + " ");
     if (cleanCand === cleanTarget) score += 90;
@@ -1492,7 +2589,9 @@ var __MovieBoxNuvio = (() => {
         let hits = 0;
         for (const w of targetWords) {
           const fw = foldIndic(w);
-          const pos = candWords.findIndex((cw, idx) => idx > lastPos && (cw === w || (fw.length >= 5 && foldCandWords[idx] === fw)));
+          const pos = candWords.findIndex(
+            (cw, idx) => idx > lastPos && (cw === w || fw.length >= 5 && foldCandWords[idx] === fw)
+          );
           if (pos === -1) {
             if (hits === 0) return -50;
             continue;
@@ -1507,11 +2606,14 @@ var __MovieBoxNuvio = (() => {
     if (yearDiff === 0) score += 30;
     else if (yearDiff === 1) score += 15;
     else if (isMovie && yearDiff === 2) score -= 20;
-    if (!isMovie && season > 0) {
-      const sm = rawTitle.match(/\bS(\d+)\b|\bSeason\s*(\d+)\b/i);
-      if (sm && Number(sm[1] || sm[2]) === season) score += 25;
+    else if (!isMovie && yearDiff === 3 && !exactSingleSeasonMatch) score -= 10;
+    if (!isMovie && season > 0 && seasonTag !== null) {
+      if (exactSingleSeasonMatch) score += 40;
+      else if (inSeasonRange) score += 25;
+      else score -= 60;
     }
     if (/\[hindi\]|hindi/i.test(rawTitle)) score += 12;
+    if (/\[cam\]|\bcamrip\b|\bhdcam\b/i.test(rawTitle)) score -= 35;
     if (subj.hasResource === false) score -= 40;
     return score;
   }
@@ -1525,7 +2627,11 @@ var __MovieBoxNuvio = (() => {
       if (title && year) return { title, year: String(year).slice(0, 4) };
       if (/^tt\d+$/i.test(cleanId)) {
         try {
-          const r = yield fetchWithTimeout(`https://v3-cinemeta.strem.io/meta/${isMovie ? "movie" : "series"}/${cleanId}.json`, { headers: { "User-Agent": DEFAULT_UA } }, 6e3);
+          const r = yield fetchWithTimeout(
+            `https://v3-cinemeta.strem.io/meta/${isMovie ? "movie" : "series"}/${cleanId}.json`,
+            { headers: { "User-Agent": DEFAULT_UA } },
+            6e3
+          );
           if (r.ok) {
             const d = yield r.json();
             if ((_a = d == null ? void 0 : d.meta) == null ? void 0 : _a.name) return { title: d.meta.name, year: String(d.meta.year || "").slice(0, 4) };
@@ -1539,11 +2645,18 @@ var __MovieBoxNuvio = (() => {
         `${TMDB_DIRECT_URL}/${tt}/${cleanId}?api_key=${TMDB_API_KEY}&language=en-US`
       ]) {
         try {
-          const r = yield fetchWithTimeout(url, { headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" } }, 6500);
+          const r = yield fetchWithTimeout(
+            url,
+            { headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" } },
+            6500
+          );
           if (!r.ok) continue;
           const d = yield r.json();
           if ((d == null ? void 0 : d.title) || (d == null ? void 0 : d.name)) {
-            return { title: d.title || d.name, year: String(d.release_date || d.first_air_date || "").slice(0, 4) };
+            return {
+              title: d.title || d.name,
+              year: String(d.release_date || d.first_air_date || "").slice(0, 4)
+            };
           }
         } catch (e) {
         }
@@ -1551,12 +2664,33 @@ var __MovieBoxNuvio = (() => {
       return { title, year: String(year || "").slice(0, 4) };
     });
   }
-  function searchWeb(keyword) {
+  function searchCandidates(keyword, isMovie) {
     return __async(this, null, function* () {
+      const h5Items = yield searchSubjectsH5(keyword, {
+        perPage: 24,
+        subjectType: isMovie ? 1 : 2,
+        userAgent: DEFAULT_UA
+      });
+      if (h5Items.length > 0) return h5Items;
+      const h5Any = yield searchSubjectsH5(keyword, {
+        perPage: 24,
+        subjectType: 0,
+        userAgent: DEFAULT_UA
+      });
+      if (h5Any.length > 0) return h5Any;
       try {
-        const r = yield fetchWithTimeout(`${BASE_URL}/web/searchResult?keyword=${encodeURIComponent(keyword)}`, {
-          headers: { Cookie: "token=", "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
-        }, 1e4);
+        const r = yield fetchWithTimeout(
+          `${BASE_URL}/web/searchResult?keyword=${encodeURIComponent(keyword)}`,
+          {
+            headers: {
+              Cookie: "token=",
+              "User-Agent": DEFAULT_UA,
+              Accept: "text/html,application/xhtml+xml",
+              Referer: `${BASE_URL}/`
+            }
+          },
+          1e4
+        );
         if (!r.ok) return [];
         const html = yield r.text();
         const nuxt = extractNuxtJson(html);
@@ -1567,13 +2701,14 @@ var __MovieBoxNuvio = (() => {
       }
     });
   }
-  function fetchCaptions(subjectId, detailPath, stream, referer) {
+  function fetchCaptionsFromBase(apiBase, subjectId, detailPath, stream, referer) {
     return __async(this, null, function* () {
       var _a;
-      try {
-        if (!(stream == null ? void 0 : stream.id) || !(stream == null ? void 0 : stream.format)) return [];
-        const qs = `format=${encodeURIComponent(stream.format)}&id=${encodeURIComponent(stream.id)}&subjectId=${encodeURIComponent(subjectId)}&detailPath=${encodeURIComponent(detailPath)}`;
-        const r = yield fetchWithTimeout(`${BASE_URL}/wefeed-h5api-bff/subject/caption?${qs}`, {
+      if (!(stream == null ? void 0 : stream.id) || !(stream == null ? void 0 : stream.format)) return [];
+      const qs = `format=${encodeURIComponent(stream.format)}&id=${encodeURIComponent(stream.id)}&subjectId=${encodeURIComponent(subjectId)}&detailPath=${encodeURIComponent(detailPath)}`;
+      const r = yield fetchWithTimeout(
+        `${apiBase}/wefeed-h5api-bff/subject/caption?${qs}`,
+        {
           headers: {
             Cookie: "token=",
             Accept: "application/json",
@@ -1582,15 +2717,25 @@ var __MovieBoxNuvio = (() => {
             "x-source": "",
             Referer: referer
           }
-        }, 7e3);
-        if (!r.ok) return [];
-        const j = yield r.json();
-        const caps = ((_a = j == null ? void 0 : j.data) == null ? void 0 : _a.captions) || [];
-        return caps.filter((c) => c == null ? void 0 : c.url).slice(0, 8).map((c) => ({
-          url: c.url,
-          lang: c.lan || "en",
-          label: c.lanName || c.lan || "Subtitle"
-        }));
+        },
+        7e3
+      );
+      if (!r.ok) return [];
+      const j = yield r.json();
+      const caps = ((_a = j == null ? void 0 : j.data) == null ? void 0 : _a.captions) || [];
+      return caps.filter((c) => c == null ? void 0 : c.url).slice(0, 8).map((c) => ({
+        url: c.url,
+        lang: c.lan || "en",
+        label: c.lanName || c.lan || "Subtitle"
+      }));
+    });
+  }
+  function fetchCaptions(subjectId, detailPath, stream, referer) {
+    return __async(this, null, function* () {
+      try {
+        const primary = yield fetchCaptionsFromBase(BASE_URL, subjectId, detailPath, stream, referer);
+        if (primary.length > 0) return primary;
+        return yield fetchCaptionsFromBase(H5_API_BASE, subjectId, detailPath, stream, referer);
       } catch (e) {
         return [];
       }
@@ -1598,13 +2743,14 @@ var __MovieBoxNuvio = (() => {
   }
   function resolveStreamsForTarget(target, isMovie, se, ep) {
     return __async(this, null, function* () {
-      const watchQs = `id=${encodeURIComponent(target.subjectId)}&type=%2Fmovie%2Fdetail&detailSe=${!isMovie ? se : ""}&detailEp=${!isMovie ? ep : ""}&lang=en`;
+      const isSeries = !isMovie;
+      const watchQs = `id=${encodeURIComponent(target.subjectId)}&type=%2Fmovie%2Fdetail&detailSe=${isSeries ? se : ""}&detailEp=${isSeries ? ep : ""}&lang=en`;
       const referer = `${BASE_URL}/movies/${target.detailPath}?${watchQs}`;
       const params = [
         ["subjectId", target.subjectId],
         ["detailPath", target.detailPath]
       ];
-      if (!isMovie) {
+      if (isSeries) {
         params.push(["se", String(se)]);
         params.push(["ep", String(ep)]);
       }
@@ -1618,25 +2764,40 @@ var __MovieBoxNuvio = (() => {
         Origin: BASE_URL,
         "X-Request-Lang": "en"
       };
-      const { status, data: json } = yield fetchPlayV2(BASE_URL, params, reqHeaders);
-      if (status < 200 || status >= 300 || (json == null ? void 0 : json.code) !== 0 || !(json == null ? void 0 : json.data)) return [];
-      const allRaw = [
-        ...json.data.streams || [],
-        ...json.data.hls || [],
-        ...json.data.dash || []
-      ];
-      const nonVip = allRaw.filter((s) => s && s.url && !s.vipLocked);
-      const fullOnly = nonVip.filter((s) => !/\/preview\//i.test(String(s.url)) && (!isMovie || !s.duration || Number(s.duration) > 960));
-      const sources = fullOnly.length > 0 ? fullOnly : [];
+      let sources = [];
+      for (const apiBase of [BASE_URL, H5_API_BASE]) {
+        try {
+          const { status, data: json } = yield fetchPlayV2WithTimeout(apiBase, params, reqHeaders, 15e3);
+          if (status < 200 || status >= 300 || (json == null ? void 0 : json.code) !== 0 || !(json == null ? void 0 : json.data)) continue;
+          const allRaw = [
+            ...json.data.streams || [],
+            ...json.data.hls || [],
+            ...json.data.dash || []
+          ];
+          const usable = allRaw.filter((s) => isUsableMovieBoxStream(s, isSeries));
+          if (usable.length > 0) {
+            sources = usable;
+            break;
+          }
+        } catch (e) {
+        }
+      }
+      if (!sources.length) {
+        sources = yield fetchTvBffFallback(target.subjectId, se, ep, isSeries);
+      }
       if (!sources.length) return [];
       const subs = yield fetchCaptions(target.subjectId, target.detailPath, sources[0], referer);
       const out = [];
+      const seenBase = /* @__PURE__ */ new Set();
       for (const s of sources) {
+        const base = baseMediaUrl(String(s.url || ""));
+        if (!base || seenBase.has(base)) continue;
+        seenBase.add(base);
         const fmt = String(s.format || "").toUpperCase();
         const isDash = fmt === "DASH" || fmt === "MPD" || /\.mpd(\?|$)/i.test(s.url);
         const isHls = fmt === "HLS" || fmt === "M3U8" || /\.m3u8(\?|$)/i.test(s.url);
         const type = isDash ? "mpd" : isHls ? "m3u8" : "mp4";
-        const q = qualityLabel(s.resolutions, s.url);
+        const q = s.isSameUrlMultiRes ? "Auto" : qualityLabel(s.resolutions, s.url);
         const size = formatBytes(s.size);
         const dur = formatDuration(s.duration);
         const hdrs = {
@@ -1681,7 +2842,7 @@ var __MovieBoxNuvio = (() => {
         const queries = buildSearchQueries(meta.title);
         let scored = [];
         for (const q of queries) {
-          const candidates = yield searchWeb(q);
+          const candidates = yield searchCandidates(q, isMovie);
           scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 50).sort((a, b) => b.score - a.score);
           if (scored.length) break;
         }
@@ -1690,39 +2851,73 @@ var __MovieBoxNuvio = (() => {
         const targets = [];
         const seenIds = /* @__PURE__ */ new Set();
         const addTarget = (sid, dp, label, title) => {
-          if (!sid || !dp || seenIds.has(sid)) return;
-          seenIds.add(sid);
+          if (!sid || !dp || seenIds.has(String(sid))) return;
+          seenIds.add(String(sid));
           targets.push({ subjectId: String(sid), detailPath: String(dp), label, title });
         };
-        try {
-          const dr = yield fetchWithTimeout(`${BASE_URL}/moviesDetail/${best.detailPath}`, {
-            headers: { Cookie: "token=", "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
-          }, 1e4);
-          if (dr.ok) {
-            const detail = findDetail(extractNuxtJson(yield dr.text()));
-            const subj = detail == null ? void 0 : detail.subject;
-            if (subj) {
-              const dubs = Array.isArray(subj.dubs) ? subj.dubs : [];
-              for (const d of dubs) {
-                if ((d == null ? void 0 : d.subjectId) && (d == null ? void 0 : d.detailPath)) {
-                  addTarget(d.subjectId, d.detailPath, d.lanName || d.lanCode || "Dub", subj.title || best.title);
-                }
-              }
-              if (subj.subjectId && subj.detailPath) {
-                addTarget(subj.subjectId, subj.detailPath, /hindi/i.test(subj.title || "") ? "Hindi" : "Original", subj.title || best.title);
-              }
+        const jsonDetail = yield getDetailH5(best.detailPath, best.subjectId, { userAgent: DEFAULT_UA });
+        const subj = jsonDetail == null ? void 0 : jsonDetail.subject;
+        if (subj) {
+          const dubs = Array.isArray(subj.dubs) ? subj.dubs : [];
+          for (const d of dubs) {
+            if ((d == null ? void 0 : d.subjectId) && (d == null ? void 0 : d.detailPath)) {
+              addTarget(d.subjectId, d.detailPath, d.lanName || d.lanCode || "Dub", subj.title || best.title);
             }
           }
-        } catch (e) {
+          if (subj.subjectId && (subj.detailPath || best.detailPath)) {
+            addTarget(
+              subj.subjectId,
+              subj.detailPath || best.detailPath,
+              /hindi/i.test(subj.title || "") ? "Hindi" : "Original",
+              subj.title || best.title
+            );
+          }
+        }
+        if (!targets.length) {
+          try {
+            const dr = yield fetchWithTimeout(
+              `${BASE_URL}/moviesDetail/${best.detailPath}`,
+              {
+                headers: {
+                  Cookie: "token=",
+                  "User-Agent": DEFAULT_UA,
+                  Accept: "text/html,application/xhtml+xml",
+                  Referer: `${BASE_URL}/`
+                }
+              },
+              1e4
+            );
+            if (dr.ok) {
+              const detail = findDetail(extractNuxtJson(yield dr.text()));
+              const htmlSubj = detail == null ? void 0 : detail.subject;
+              if (htmlSubj) {
+                const dubs = Array.isArray(htmlSubj.dubs) ? htmlSubj.dubs : [];
+                for (const d of dubs) {
+                  if ((d == null ? void 0 : d.subjectId) && (d == null ? void 0 : d.detailPath)) {
+                    addTarget(d.subjectId, d.detailPath, d.lanName || d.lanCode || "Dub", htmlSubj.title || best.title);
+                  }
+                }
+                if (htmlSubj.subjectId && htmlSubj.detailPath) {
+                  addTarget(
+                    htmlSubj.subjectId,
+                    htmlSubj.detailPath,
+                    /hindi/i.test(htmlSubj.title || "") ? "Hindi" : "Original",
+                    htmlSubj.title || best.title
+                  );
+                }
+              }
+            }
+          } catch (e) {
+          }
         }
         const bestScore = scored[0].score;
-        const bestNorm = foldIndic(String(best.title || "").replace(/\[[^\]]*\]/g, " "));
+        const bestNorm = foldIndic(stripTitleNoise(String(best.title || "")));
         if (!targets.length && best.subjectId && best.detailPath) {
           addTarget(best.subjectId, best.detailPath, /\[hindi\]/i.test(best.title || "") ? "Hindi" : "Original", best.title);
         }
-        for (const item of scored.slice(1, 3)) {
+        for (const item of scored.slice(1, 4)) {
           const s = item.s;
-          const sNorm = foldIndic(String(s.title || "").replace(/\[[^\]]*\]/g, " "));
+          const sNorm = foldIndic(stripTitleNoise(String(s.title || "")));
           if (item.score < bestScore - 15 || sNorm !== bestNorm) continue;
           const lbl = /\[hindi\]/i.test(s.title || "") ? "Hindi" : "Original";
           if (s.subjectId && s.detailPath) addTarget(s.subjectId, s.detailPath, lbl, s.title);
@@ -1731,7 +2926,9 @@ var __MovieBoxNuvio = (() => {
           const rank = (lbl) => {
             const l = lbl.toLowerCase();
             if (l.includes("hindi")) return 95;
-            if (l.includes("english") || l.includes("original")) return 90;
+            if (l.includes("original")) return 92;
+            if (l.includes("english dub") || l === "english") return 88;
+            if (l.includes("english sub")) return 80;
             if (l.includes("tamil")) return 70;
             if (l.includes("telugu")) return 65;
             return 30;
@@ -1739,14 +2936,15 @@ var __MovieBoxNuvio = (() => {
           return rank(b.label) - rank(a.label);
         });
         const batches = yield Promise.all(
-          targets.slice(0, 3).map((t) => resolveStreamsForTarget(t, isMovie, se, ep).catch(() => []))
+          targets.slice(0, 4).map((t) => resolveStreamsForTarget(t, isMovie, se, ep).catch(() => []))
         );
         const streams = [];
         const seenUrls = /* @__PURE__ */ new Set();
         for (const batch of batches) {
           for (const st of batch) {
-            if (seenUrls.has(st.url)) continue;
-            seenUrls.add(st.url);
+            const key = baseMediaUrl(st.url);
+            if (!key || seenUrls.has(key)) continue;
+            seenUrls.add(key);
             streams.push(st);
           }
         }
