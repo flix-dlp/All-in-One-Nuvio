@@ -19,7 +19,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 
 ---
 
-## 📦 Included Providers (v2.2.0 — 22 Nuvio Providers / 27 Vega Providers)
+## 📦 Included Providers (v2.2.1 — 22 Nuvio Providers / 27 Vega Providers)
 
 | Provider | ID | Description | Audio / Quality |
 | :--- | :--- | :--- | :--- |

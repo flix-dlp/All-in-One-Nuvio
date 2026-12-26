@@ -1,10 +1,9 @@
 /**
- * MovieBox Provider Plugin for Nuvio (v2.2.0 - Full-Length play/v2 Engine)
+ * MovieBox Provider Plugin for Nuvio (v2.2.1 - Hermes-Safe BigInt-Free play/v2)
  *
  * Uses officialmoviebox.com encrypted /wefeed-h5api-bff/subject/play/v2
- * with WebCrypto + pure-JS P-256/HKDF/AES-256-GCM fallback.
- * Returns full-length 360p/480p/720p/1080p downloadable MP4 + DASH streams
- * and strictly filters out 15-min (900s) /preview/ clips for movies.
+ * with pure-JS Solinas P-256 ECDH / HKDF / HMAC / AES-256-GCM (ZERO BigInt,
+ * ZERO URLSearchParams, ZERO external deps). Filters out 15m preview clips.
  */
 var __MovieBoxNuvio = (() => {
   var __defProp = Object.defineProperty;
@@ -53,6 +52,26 @@ var __MovieBoxNuvio = (() => {
     return to;
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+  var __async = (__this, __arguments, generator) => {
+    return new Promise((resolve, reject) => {
+      var fulfilled = (value) => {
+        try {
+          step(generator.next(value));
+        } catch (e) {
+          reject(e);
+        }
+      };
+      var rejected = (value) => {
+        try {
+          step(generator.throw(value));
+        } catch (e) {
+          reject(e);
+        }
+      };
+      var step = (x) => x.done ? resolve(x.value) : Promise.resolve(x.value).then(fulfilled, rejected);
+      step((generator = generator.apply(__this, __arguments)).next());
+    });
+  };
 
   // ../../.gemini/antigravity-cli/brain/ad04cf59-2e8b-4a94-9ea6-9c1be94ad6ea/scratch/moviebox-nuvio-entry.ts
   var moviebox_nuvio_entry_exports = {};
@@ -662,240 +681,415 @@ var __MovieBoxNuvio = (() => {
     }
     return plain;
   }
-  var BI = BigInt;
-  var P256_P = BI("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
-  var P256_N = BI("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
-  var P256_GX = BI("0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296");
-  var P256_GY = BI("0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
-  var ZERO = BI(0);
-  var ONE = BI(1);
-  var TWO = BI(2);
-  var THREE = BI(3);
-  var FOUR = BI(4);
-  var EIGHT = BI(8);
-  function modP(a) {
-    const r = a % P256_P;
-    return r < ZERO ? r + P256_P : r;
-  }
-  function modInv(a) {
-    let lm = ONE, hm = ZERO, low = modP(a), high = P256_P;
-    while (low > ONE) {
-      const r = high / low;
-      const nm = hm - lm * r;
-      const nw = high - low * r;
-      hm = lm;
-      lm = nm;
-      high = low;
-      low = nw;
+  var LIMBS = 16;
+  var P256_P_HEX = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff";
+  var P256_N_HEX = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+  var P256_GX_HEX = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+  var P256_GY_HEX = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+  function feFromBytes32(b) {
+    const out = new Array(LIMBS);
+    for (let i = 0; i < LIMBS; i++) {
+      const hi = b[31 - i * 2 - 1] || 0;
+      const lo = b[31 - i * 2] || 0;
+      out[i] = hi << 8 | lo;
     }
-    return modP(lm);
+    return out;
   }
-  function jacDouble([x, y, z]) {
-    if (y === ZERO || z === ZERO) return [ONE, ONE, ZERO];
-    const s = modP(FOUR * x * y * y);
-    const m = modP(THREE * (x - z * z) * (x + z * z));
-    const nx = modP(m * m - TWO * s);
-    const ny = modP(m * (s - nx) - EIGHT * y * y * y * y);
-    const nz = modP(TWO * y * z);
+  function feFromHex(hex) {
+    const clean = hex.length < 64 ? "0".repeat(64 - hex.length) + hex : hex.slice(hex.length - 64);
+    const b = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) b[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return feFromBytes32(b);
+  }
+  function feToBytes32(a) {
+    const out = new Uint8Array(32);
+    for (let i = 0; i < LIMBS; i++) {
+      out[31 - i * 2] = a[i] & 255;
+      out[31 - i * 2 - 1] = a[i] >>> 8 & 255;
+    }
+    return out;
+  }
+  function feSmall(n) {
+    const out = new Array(LIMBS).fill(0);
+    out[0] = n & 65535;
+    return out;
+  }
+  function feClone(a) {
+    return a.slice();
+  }
+  function feIsZero(a) {
+    for (let i = 0; i < LIMBS; i++) if (a[i] !== 0) return false;
+    return true;
+  }
+  function feEq(a, b) {
+    for (let i = 0; i < LIMBS; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function feCmp(a, b) {
+    for (let i = LIMBS - 1; i >= 0; i--) {
+      if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    return 0;
+  }
+  function feAddRaw(a, b) {
+    const out = new Array(LIMBS);
+    let carry = 0;
+    for (let i = 0; i < LIMBS; i++) {
+      const s = a[i] + b[i] + carry;
+      out[i] = s & 65535;
+      carry = s >>> 16;
+    }
+    return { v: out, c: carry };
+  }
+  function feSubRaw(a, b) {
+    const out = new Array(LIMBS);
+    let borrow = 0;
+    for (let i = 0; i < LIMBS; i++) {
+      const d = a[i] - b[i] - borrow;
+      if (d < 0) {
+        out[i] = d + 65536;
+        borrow = 1;
+      } else {
+        out[i] = d;
+        borrow = 0;
+      }
+    }
+    return { v: out, br: borrow };
+  }
+  function feShr1(a) {
+    const out = new Array(LIMBS);
+    for (let i = 0; i < LIMBS; i++) {
+      out[i] = a[i] >>> 1 | (i + 1 < LIMBS ? (a[i + 1] & 1) << 15 : 0);
+    }
+    return out;
+  }
+  var FE_P = feFromHex(P256_P_HEX);
+  var FE_N = feFromHex(P256_N_HEX);
+  var FE_GX = feFromHex(P256_GX_HEX);
+  var FE_GY = feFromHex(P256_GY_HEX);
+  var FE_ZERO = feSmall(0);
+  var FE_ONE = feSmall(1);
+  function feAdd(a, b) {
+    const r = feAddRaw(a, b);
+    return r.c || feCmp(r.v, FE_P) >= 0 ? feSubRaw(r.v, FE_P).v : r.v;
+  }
+  function feSub(a, b) {
+    const r = feSubRaw(a, b);
+    return r.br ? feAddRaw(r.v, FE_P).v : r.v;
+  }
+  function feDouble(a) {
+    return feAdd(a, a);
+  }
+  var P256_P32 = [4294967295, 4294967295, 4294967295, 0, 0, 0, 1, 4294967295];
+  function feMul(a, b) {
+    const prod = new Array(LIMBS * 2).fill(0);
+    for (let i = 0; i < LIMBS; i++) {
+      const ai = a[i];
+      if (ai === 0) continue;
+      for (let j = 0; j < LIMBS; j++) prod[i + j] += ai * b[j];
+    }
+    let carry = 0;
+    for (let i = 0; i < LIMBS * 2; i++) {
+      const v = prod[i] + carry;
+      prod[i] = v & 65535;
+      carry = Math.floor(v / 65536);
+    }
+    const c = new Array(16);
+    for (let i = 0; i < 16; i++) c[i] = prod[i * 2] + prod[i * 2 + 1] * 65536 >>> 0;
+    const w = [
+      c[0] + c[8] + c[9] - c[11] - c[12] - c[13] - c[14],
+      c[1] + c[9] + c[10] - c[12] - c[13] - c[14] - c[15],
+      c[2] + c[10] + c[11] - c[13] - c[14] - c[15],
+      c[3] + 2 * c[11] + 2 * c[12] + c[13] - c[15] - c[8] - c[9],
+      c[4] + 2 * c[12] + 2 * c[13] + c[14] - c[9] - c[10],
+      c[5] + 2 * c[13] + 2 * c[14] + c[15] - c[10] - c[11],
+      c[6] + 2 * c[14] + 2 * c[15] + c[14] + c[13] - c[8] - c[9],
+      c[7] + 2 * c[15] + c[15] + c[8] - c[10] - c[11] - c[12] - c[13]
+    ];
+    let sc = 0;
+    for (let i = 0; i < 8; i++) {
+      const v = w[i] + sc;
+      sc = Math.floor(v / 4294967296);
+      w[i] = v - sc * 4294967296;
+    }
+    while (sc > 0) {
+      let b0 = 0;
+      for (let i = 0; i < 8; i++) {
+        const v = w[i] - P256_P32[i] + b0;
+        b0 = Math.floor(v / 4294967296);
+        w[i] = v - b0 * 4294967296;
+      }
+      sc += b0;
+    }
+    while (sc < 0) {
+      let c0 = 0;
+      for (let i = 0; i < 8; i++) {
+        const v = w[i] + P256_P32[i] + c0;
+        c0 = Math.floor(v / 4294967296);
+        w[i] = v - c0 * 4294967296;
+      }
+      sc += c0;
+    }
+    const out = new Array(LIMBS);
+    for (let i = 0; i < 8; i++) {
+      out[i * 2] = w[i] & 65535;
+      out[i * 2 + 1] = Math.floor(w[i] / 65536) & 65535;
+    }
+    return feCmp(out, FE_P) >= 0 ? feSubRaw(out, FE_P).v : out;
+  }
+  function feHalfModP(a) {
+    if ((a[0] & 1) === 0) return feShr1(a);
+    const r = feAddRaw(a, FE_P);
+    const out = feShr1(r.v);
+    if (r.c) out[LIMBS - 1] |= 32768;
+    return out;
+  }
+  function feInv(a) {
+    let u = feClone(a);
+    if (feCmp(u, FE_P) >= 0) u = feSubRaw(u, FE_P).v;
+    let v = feClone(FE_P);
+    let x1 = feSmall(1);
+    let x2 = feSmall(0);
+    while (!feEq(u, FE_ONE) && !feEq(v, FE_ONE)) {
+      while ((u[0] & 1) === 0) {
+        u = feShr1(u);
+        x1 = feHalfModP(x1);
+      }
+      while ((v[0] & 1) === 0) {
+        v = feShr1(v);
+        x2 = feHalfModP(x2);
+      }
+      if (feCmp(u, v) >= 0) {
+        u = feSubRaw(u, v).v;
+        x1 = feSub(x1, x2);
+      } else {
+        v = feSubRaw(v, u).v;
+        x2 = feSub(x2, x1);
+      }
+    }
+    return feEq(u, FE_ONE) ? x1 : x2;
+  }
+  function jacDouble(pt) {
+    const [x, y, z] = pt;
+    if (feIsZero(y) || feIsZero(z)) return [FE_ONE, FE_ONE, FE_ZERO];
+    const yy = feMul(y, y);
+    const s = feDouble(feDouble(feMul(x, yy)));
+    const zz = feMul(z, z);
+    let m = feMul(feSub(x, zz), feAdd(x, zz));
+    m = feAdd(feDouble(m), m);
+    const nx = feSub(feMul(m, m), feDouble(s));
+    const y4 = feMul(yy, yy);
+    const eightY4 = feDouble(feDouble(feDouble(y4)));
+    const ny = feSub(feMul(m, feSub(s, nx)), eightY4);
+    const nz = feDouble(feMul(y, z));
     return [nx, ny, nz];
   }
   function jacAdd(p1, p2) {
-    if (p1[2] === ZERO) return p2;
-    if (p2[2] === ZERO) return p1;
-    const z1z1 = modP(p1[2] * p1[2]);
-    const z2z2 = modP(p2[2] * p2[2]);
-    const u1 = modP(p1[0] * z2z2);
-    const u2 = modP(p2[0] * z1z1);
-    const s1 = modP(p1[1] * p2[2] * z2z2);
-    const s2 = modP(p2[1] * p1[2] * z1z1);
-    if (u1 === u2) return s1 === s2 ? jacDouble(p1) : [ONE, ONE, ZERO];
-    const h = modP(u2 - u1);
-    const i = modP(FOUR * h * h);
-    const j = modP(h * i);
-    const r = modP(TWO * (s2 - s1));
-    const v = modP(u1 * i);
-    const nx = modP(r * r - j - TWO * v);
-    const ny = modP(r * (v - nx) - TWO * s1 * j);
-    const nz = modP(h * modP((p1[2] + p2[2]) * (p1[2] + p2[2]) - z1z1 - z2z2));
+    if (feIsZero(p1[2])) return p2;
+    if (feIsZero(p2[2])) return p1;
+    const z1z1 = feMul(p1[2], p1[2]);
+    const z2z2 = feMul(p2[2], p2[2]);
+    const u1 = feMul(p1[0], z2z2);
+    const u2 = feMul(p2[0], z1z1);
+    const s1 = feMul(feMul(p1[1], p2[2]), z2z2);
+    const s2 = feMul(feMul(p2[1], p1[2]), z1z1);
+    if (feEq(u1, u2)) return feEq(s1, s2) ? jacDouble(p1) : [FE_ONE, FE_ONE, FE_ZERO];
+    const h = feSub(u2, u1);
+    const hh = feMul(h, h);
+    const i = feDouble(feDouble(hh));
+    const j = feMul(h, i);
+    const r = feDouble(feSub(s2, s1));
+    const v = feMul(u1, i);
+    const nx = feSub(feSub(feMul(r, r), j), feDouble(v));
+    const ny = feSub(feMul(r, feSub(v, nx)), feDouble(feMul(s1, j)));
+    const zsum = feAdd(p1[2], p2[2]);
+    const nz = feMul(h, feSub(feSub(feMul(zsum, zsum), z1z1), z2z2));
     return [nx, ny, nz];
   }
   function jacMul(k, pt) {
-    let acc = [ONE, ONE, ZERO];
+    let acc = [FE_ONE, FE_ONE, FE_ZERO];
     let cur = pt;
-    let s = k;
-    while (s > ZERO) {
-      if ((s & ONE) === ONE) acc = jacAdd(acc, cur);
+    for (let bit = 0; bit < 256; bit++) {
+      if (k[bit >>> 4] >>> (bit & 15) & 1) acc = jacAdd(acc, cur);
       cur = jacDouble(cur);
-      s >>= ONE;
     }
     return acc;
   }
-  function bytesToBigInt(b) {
-    let hex = "0x";
-    for (let i = 0; i < b.length; i++) hex += b[i].toString(16).padStart(2, "0");
-    return BI(hex);
-  }
-  function bigIntToBytes32(n) {
-    const hex = n.toString(16).padStart(64, "0");
-    const out = new Uint8Array(32);
-    for (let i = 0; i < 32; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    return out;
+  function parseJsonBody(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "object") return raw;
+    if (typeof raw === "string") {
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
   }
   var sessionCache = /* @__PURE__ */ new Map();
   var pendingNegotiations = /* @__PURE__ */ new Map();
   var subtleVerified = null;
-  async function canUseSubtle() {
-    var _a;
-    if (subtleVerified !== null) return subtleVerified;
-    const subtle = (_a = getWebCrypto()) == null ? void 0 : _a.subtle;
-    if (!subtle) {
-      subtleVerified = false;
-      return false;
-    }
-    try {
-      const hkdf = await subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveKey"]);
-      await subtle.deriveKey(
-        { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new Uint8Array(4) },
-        hkdf,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["decrypt"]
-      );
-      subtleVerified = true;
-    } catch (e) {
-      subtleVerified = false;
-    }
-    return subtleVerified;
-  }
-  async function negotiateSession(baseUrl, headers, providerContext, signal) {
-    var _a, _b, _c, _d;
-    const useSubtle = await canUseSubtle();
-    const subtle = useSubtle ? (_b = (_a = getWebCrypto()) == null ? void 0 : _a.subtle) != null ? _b : null : null;
-    let clientPubB64u;
-    let subtlePrivateKey = null;
-    let jsPrivKey = ZERO;
-    if (subtle) {
-      const kp = await subtle.generateKey(
-        { name: "ECDH", namedCurve: "P-256" },
-        false,
-        ["deriveBits"]
-      );
-      subtlePrivateKey = kp.privateKey;
-      const rawPub = await subtle.exportKey("raw", kp.publicKey);
-      clientPubB64u = b64uEncode(new Uint8Array(rawPub));
-    } else {
-      jsPrivKey = bytesToBigInt(randomBytes(32)) % (P256_N - ONE) + ONE;
-      const [jx, jy, jz] = jacMul(jsPrivKey, [P256_GX, P256_GY, ONE]);
-      const zi = modInv(jz);
-      const zi2 = modP(zi * zi);
-      const ax = modP(jx * zi2);
-      const ay = modP(jy * zi2 * zi);
-      const rawPub = concatBytes(new Uint8Array([4]), bigIntToBytes32(ax), bigIntToBytes32(ay));
-      clientPubB64u = b64uEncode(rawPub);
-    }
-    const sessionUrl = `${baseUrl.replace(/\/$/, "")}${SESSION_PATH}`;
-    const reqBody = { v: PLAY_V2_VERSION, client_public_key: clientPubB64u };
-    const reqHeaders = __spreadProps(__spreadValues({}, headers), {
-      Accept: "application/json",
-      "Content-Type": "application/json"
+  function canUseSubtle() {
+    return __async(this, null, function* () {
+      var _a;
+      if (subtleVerified !== null) return subtleVerified;
+      const subtle = (_a = getWebCrypto()) == null ? void 0 : _a.subtle;
+      if (!subtle) {
+        subtleVerified = false;
+        return false;
+      }
+      try {
+        const hkdf = yield subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveKey"]);
+        yield subtle.deriveKey(
+          { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new Uint8Array(4) },
+          hkdf,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"]
+        );
+        subtleVerified = true;
+      } catch (e) {
+        subtleVerified = false;
+      }
+      return subtleVerified;
     });
-    let data;
-    if (providerContext == null ? void 0 : providerContext.axios) {
-      const res = await providerContext.axios.post(sessionUrl, reqBody, {
-        headers: reqHeaders,
-        signal,
-        timeout: 12e3,
-        validateStatus: () => true
+  }
+  function negotiateSession(baseUrl, headers, providerContext, signal) {
+    return __async(this, null, function* () {
+      var _a, _b, _c, _d;
+      const useSubtle = yield canUseSubtle();
+      const subtle = useSubtle ? (_b = (_a = getWebCrypto()) == null ? void 0 : _a.subtle) != null ? _b : null : null;
+      let clientPubB64u;
+      let subtlePrivateKey = null;
+      let jsPrivKey = FE_ZERO;
+      if (subtle) {
+        const kp = yield subtle.generateKey(
+          { name: "ECDH", namedCurve: "P-256" },
+          false,
+          ["deriveBits"]
+        );
+        subtlePrivateKey = kp.privateKey;
+        const rawPub = yield subtle.exportKey("raw", kp.publicKey);
+        clientPubB64u = b64uEncode(new Uint8Array(rawPub));
+      } else {
+        jsPrivKey = feFromBytes32(randomBytes(32));
+        if (feCmp(jsPrivKey, FE_N) >= 0) jsPrivKey = feSubRaw(jsPrivKey, FE_N).v;
+        if (feIsZero(jsPrivKey)) jsPrivKey = FE_ONE;
+        const [jx, jy, jz] = jacMul(jsPrivKey, [FE_GX, FE_GY, FE_ONE]);
+        const zi = feInv(jz);
+        const zi2 = feMul(zi, zi);
+        const ax = feMul(jx, zi2);
+        const ay = feMul(jy, feMul(zi2, zi));
+        const rawPub = concatBytes(new Uint8Array([4]), feToBytes32(ax), feToBytes32(ay));
+        clientPubB64u = b64uEncode(rawPub);
+      }
+      const sessionUrl = `${baseUrl.replace(/\/$/, "")}${SESSION_PATH}`;
+      const reqBody = { v: PLAY_V2_VERSION, client_public_key: clientPubB64u };
+      const reqHeaders = __spreadProps(__spreadValues({}, headers), {
+        Accept: "application/json",
+        "Content-Type": "application/json"
       });
-      if (res.status < 200 || res.status >= 300) return null;
-      data = res.data;
-    } else {
-      const res = await fetch(sessionUrl, {
-        method: "POST",
-        headers: reqHeaders,
-        body: JSON.stringify(reqBody),
-        signal
-      });
-      if (!res.ok) return null;
-      data = await res.json();
-    }
-    if ((data == null ? void 0 : data.code) !== 0 || ((_c = data == null ? void 0 : data.crypto) == null ? void 0 : _c.status) !== "ok") return null;
-    const cr = data.crypto;
-    const salt = b64uDecode(cr.salt);
-    const serverPubBytes = b64uDecode(cr.server_public_key);
-    const aesInfo = utf8Encode(JSON.stringify(["wefeed-play", PLAY_V2_VERSION, cr.kid, cr.site]));
-    const signInfo = utf8Encode(JSON.stringify(["wefeed-play-sign", PLAY_V2_VERSION, cr.kid, cr.site]));
-    const serverTime = Number((_d = cr.server_time) != null ? _d : data.server_time);
-    const expiresAt = Number(cr.expires_at);
-    const serverTimeOffsetMs = serverTime * 1e3 - Date.now();
-    if (subtle && subtlePrivateKey) {
-      const srvKey = await subtle.importKey(
-        "raw",
-        serverPubBytes.buffer.slice(serverPubBytes.byteOffset, serverPubBytes.byteOffset + serverPubBytes.byteLength),
-        { name: "ECDH", namedCurve: "P-256" },
-        false,
-        []
-      );
-      const sharedBits = await subtle.deriveBits(
-        { name: "ECDH", public: srvKey },
-        subtlePrivateKey,
-        256
-      );
-      const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
-      const saltBuf = salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength);
-      const subtleAesKey = await subtle.deriveKey(
-        { name: "HKDF", hash: "SHA-256", salt: saltBuf, info: aesInfo },
-        hkdfKey,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["decrypt"]
-      );
-      const subtleSignKey = await subtle.deriveKey(
-        { name: "HKDF", hash: "SHA-256", salt: saltBuf, info: signInfo },
-        hkdfKey,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        false,
-        ["sign"]
-      );
+      let data;
+      if (providerContext == null ? void 0 : providerContext.axios) {
+        const res = yield providerContext.axios.post(sessionUrl, reqBody, {
+          headers: reqHeaders,
+          signal,
+          timeout: 12e3,
+          validateStatus: () => true
+        });
+        if (res.status < 200 || res.status >= 300) return null;
+        data = parseJsonBody(res.data);
+      } else {
+        const res = yield fetch(sessionUrl, {
+          method: "POST",
+          headers: reqHeaders,
+          body: JSON.stringify(reqBody),
+          signal
+        });
+        if (!res.ok) return null;
+        data = yield res.json();
+      }
+      if ((data == null ? void 0 : data.code) !== 0 || ((_c = data == null ? void 0 : data.crypto) == null ? void 0 : _c.status) !== "ok") return null;
+      const cr = data.crypto;
+      const salt = b64uDecode(cr.salt);
+      const serverPubBytes = b64uDecode(cr.server_public_key);
+      const aesInfo = utf8Encode(JSON.stringify(["wefeed-play", PLAY_V2_VERSION, cr.kid, cr.site]));
+      const signInfo = utf8Encode(JSON.stringify(["wefeed-play-sign", PLAY_V2_VERSION, cr.kid, cr.site]));
+      const serverTime = Number((_d = cr.server_time) != null ? _d : data.server_time);
+      const expiresAt = Number(cr.expires_at);
+      const serverTimeOffsetMs = serverTime * 1e3 - Date.now();
+      if (subtle && subtlePrivateKey) {
+        const srvKey = yield subtle.importKey(
+          "raw",
+          serverPubBytes.buffer.slice(serverPubBytes.byteOffset, serverPubBytes.byteOffset + serverPubBytes.byteLength),
+          { name: "ECDH", namedCurve: "P-256" },
+          false,
+          []
+        );
+        const sharedBits = yield subtle.deriveBits(
+          { name: "ECDH", public: srvKey },
+          subtlePrivateKey,
+          256
+        );
+        const hkdfKey = yield subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+        const saltBuf = salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength);
+        const subtleAesKey = yield subtle.deriveKey(
+          { name: "HKDF", hash: "SHA-256", salt: saltBuf, info: aesInfo },
+          hkdfKey,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"]
+        );
+        const subtleSignKey = yield subtle.deriveKey(
+          { name: "HKDF", hash: "SHA-256", salt: saltBuf, info: signInfo },
+          hkdfKey,
+          { name: "HMAC", hash: "SHA-256", length: 256 },
+          false,
+          ["sign"]
+        );
+        return {
+          kid: cr.kid,
+          site: cr.site,
+          expiresAt,
+          serverTimeOffsetMs,
+          subtleAesKey,
+          subtleSignKey
+        };
+      }
+      const sx = feFromBytes32(serverPubBytes.subarray(1, 33));
+      const sy = feFromBytes32(serverPubBytes.subarray(33, 65));
+      const [rx, , rz] = jacMul(jsPrivKey, [sx, sy, FE_ONE]);
+      const rzi = feInv(rz);
+      const sharedBytes = feToBytes32(feMul(rx, feMul(rzi, rzi)));
       return {
         kid: cr.kid,
         site: cr.site,
         expiresAt,
         serverTimeOffsetMs,
-        subtleAesKey,
-        subtleSignKey
+        aesKeyBytes: hkdfSha256(sharedBytes, salt, aesInfo, 32),
+        signKeyBytes: hkdfSha256(sharedBytes, salt, signInfo, 32)
       };
-    }
-    const sx = bytesToBigInt(serverPubBytes.subarray(1, 33));
-    const sy = bytesToBigInt(serverPubBytes.subarray(33, 65));
-    const [rx, , rz] = jacMul(jsPrivKey, [sx, sy, ONE]);
-    const rzi = modInv(rz);
-    const sharedBytes = bigIntToBytes32(modP(rx * rzi * rzi));
-    return {
-      kid: cr.kid,
-      site: cr.site,
-      expiresAt,
-      serverTimeOffsetMs,
-      aesKeyBytes: hkdfSha256(sharedBytes, salt, aesInfo, 32),
-      signKeyBytes: hkdfSha256(sharedBytes, salt, signInfo, 32)
-    };
+    });
   }
-  async function getSession(baseUrl, headers, providerContext, signal) {
-    const existing = sessionCache.get(baseUrl);
-    if (existing && existing.expiresAt * 1e3 > Date.now() + existing.serverTimeOffsetMs + 1e4) {
-      return existing;
-    }
-    let pending = pendingNegotiations.get(baseUrl);
-    if (!pending) {
-      pending = negotiateSession(baseUrl, headers, providerContext, signal).then((sess) => {
-        if (sess) sessionCache.set(baseUrl, sess);
-        return sess;
-      }).finally(() => {
-        pendingNegotiations.delete(baseUrl);
-      });
-      pendingNegotiations.set(baseUrl, pending);
-    }
-    return pending;
+  function getSession(baseUrl, headers, providerContext, signal) {
+    return __async(this, null, function* () {
+      const existing = sessionCache.get(baseUrl);
+      if (existing && existing.expiresAt * 1e3 > Date.now() + existing.serverTimeOffsetMs + 1e4) {
+        return existing;
+      }
+      let pending = pendingNegotiations.get(baseUrl);
+      if (!pending) {
+        pending = negotiateSession(baseUrl, headers, providerContext, signal).then((sess) => {
+          if (sess) sessionCache.set(baseUrl, sess);
+          return sess;
+        }).finally(() => {
+          pendingNegotiations.delete(baseUrl);
+        });
+        pendingNegotiations.set(baseUrl, pending);
+      }
+      return pending;
+    });
   }
   function buildSignPayload(entries, kid, requestId, timestamp) {
     const sorted = [...entries].sort(
@@ -973,102 +1167,103 @@ var __MovieBoxNuvio = (() => {
     payload.pId = FINGERPRINT_PAGE_ID;
     return b64uEncode(utf8Encode(JSON.stringify(payload)));
   }
-  async function fetchPlayV2(apiBase, params, headers, providerContext, signal) {
-    var _a, _b;
-    const baseQuery = params.toString();
-    const entries = parseQueryEntries(baseQuery);
-    if (!entries.some(([k]) => k === "streamSignType")) {
-      entries.push(["streamSignType", "1"]);
-    }
-    const queryString = entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-    const playUrl = `${apiBase.replace(/\/$/, "")}${PLAY_V2_PATH}?${queryString}`;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const session = await getSession(apiBase, headers, providerContext, signal);
-      if (!session) return { status: 500, data: null };
-      const requestId = b64uEncode(randomBytes(16));
-      const timestamp = String(
-        Math.floor((Date.now() + session.serverTimeOffsetMs) / 1e3)
-      );
-      const signPayload = buildSignPayload(entries, session.kid, requestId, timestamp);
-      let signature;
-      const subtle = (_a = getWebCrypto()) == null ? void 0 : _a.subtle;
-      if (session.subtleSignKey && subtleVerified && subtle) {
-        const sigBuf = await subtle.sign(
-          "HMAC",
-          session.subtleSignKey,
-          signPayload
+  function fetchPlayV2(apiBase, entriesInput, headers, providerContext, signal) {
+    return __async(this, null, function* () {
+      var _a, _b;
+      const entries = Array.isArray(entriesInput) ? entriesInput.slice() : parseQueryEntries(entriesInput.toString());
+      if (!entries.some(([k]) => k === "streamSignType")) {
+        entries.push(["streamSignType", "1"]);
+      }
+      const queryString = entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+      const playUrl = `${apiBase.replace(/\/$/, "")}${PLAY_V2_PATH}?${queryString}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const session = yield getSession(apiBase, headers, providerContext, signal);
+        if (!session) return { status: 500, data: null };
+        const requestId = b64uEncode(randomBytes(16));
+        const timestamp = String(
+          Math.floor((Date.now() + session.serverTimeOffsetMs) / 1e3)
         );
-        signature = b64uEncode(new Uint8Array(sigBuf));
-      } else if (session.signKeyBytes) {
-        signature = b64uEncode(hmacSha256(session.signKeyBytes, signPayload));
-      } else {
-        return { status: 500, data: null };
-      }
-      const reqHeaders = __spreadProps(__spreadValues({}, headers), {
-        [FINGERPRINT_HEADER]: headers[FINGERPRINT_HEADER] || buildPlayFingerprint(headers.Referer || apiBase),
-        "X-Play-Key-Id": session.kid,
-        "X-Play-Request-Id": requestId,
-        "X-Play-Sign-Version": SIGN_VERSION,
-        "X-Play-Timestamp": timestamp,
-        "X-Play-Signature": signature
-      });
-      let status;
-      let body;
-      if (providerContext == null ? void 0 : providerContext.axios) {
-        const res = await providerContext.axios.get(playUrl, {
-          headers: reqHeaders,
-          signal,
-          timeout: 15e3,
-          validateStatus: () => true
-        });
-        status = res.status;
-        body = res.data;
-      } else {
-        const res = await fetch(playUrl, { headers: reqHeaders, signal });
-        status = res.status;
-        body = await res.json().catch(() => null);
-      }
-      if (attempt === 0 && RETRY_REASONS.has((body == null ? void 0 : body.reason) || (body == null ? void 0 : body.message) || "")) {
-        sessionCache.delete(apiBase);
-        continue;
-      }
-      if (status < 200 || status >= 300 || (body == null ? void 0 : body.code) !== 0) {
-        return { status, data: body };
-      }
-      const enc = body.data;
-      if ((enc == null ? void 0 : enc.iv) && (enc == null ? void 0 : enc.ciphertext)) {
-        const iv = b64uDecode(enc.iv);
-        const ct = b64uDecode(enc.ciphertext);
-        const aad = utf8Encode(
-          JSON.stringify([PLAY_V2_VERSION, session.kid, session.site, requestId])
-        );
-        let plain;
-        const decSubtle = (_b = getWebCrypto()) == null ? void 0 : _b.subtle;
-        if (session.subtleAesKey && subtleVerified && decSubtle) {
-          const decBuf = await decSubtle.decrypt(
-            {
-              name: "AES-GCM",
-              iv,
-              additionalData: aad,
-              tagLength: 128
-            },
-            session.subtleAesKey,
-            ct
+        const signPayload = buildSignPayload(entries, session.kid, requestId, timestamp);
+        let signature;
+        const subtle = (_a = getWebCrypto()) == null ? void 0 : _a.subtle;
+        if (session.subtleSignKey && subtleVerified && subtle) {
+          const sigBuf = yield subtle.sign(
+            "HMAC",
+            session.subtleSignKey,
+            signPayload
           );
-          plain = new Uint8Array(decBuf);
-        } else if (session.aesKeyBytes) {
-          plain = aes256GcmDecryptJs(session.aesKeyBytes, iv, aad, ct);
+          signature = b64uEncode(new Uint8Array(sigBuf));
+        } else if (session.signKeyBytes) {
+          signature = b64uEncode(hmacSha256(session.signKeyBytes, signPayload));
         } else {
           return { status: 500, data: null };
         }
-        return {
-          status,
-          data: __spreadProps(__spreadValues({}, body), { data: JSON.parse(utf8Decode(plain)) })
-        };
+        const reqHeaders = __spreadProps(__spreadValues({}, headers), {
+          [FINGERPRINT_HEADER]: headers[FINGERPRINT_HEADER] || buildPlayFingerprint(headers.Referer || apiBase),
+          "X-Play-Key-Id": session.kid,
+          "X-Play-Request-Id": requestId,
+          "X-Play-Sign-Version": SIGN_VERSION,
+          "X-Play-Timestamp": timestamp,
+          "X-Play-Signature": signature
+        });
+        let status;
+        let body;
+        if (providerContext == null ? void 0 : providerContext.axios) {
+          const res = yield providerContext.axios.get(playUrl, {
+            headers: reqHeaders,
+            signal,
+            timeout: 15e3,
+            validateStatus: () => true
+          });
+          status = res.status;
+          body = parseJsonBody(res.data);
+        } else {
+          const res = yield fetch(playUrl, { headers: reqHeaders, signal });
+          status = res.status;
+          body = yield res.json().catch(() => null);
+        }
+        if (attempt === 0 && RETRY_REASONS.has((body == null ? void 0 : body.reason) || (body == null ? void 0 : body.message) || "")) {
+          sessionCache.delete(apiBase);
+          continue;
+        }
+        if (status < 200 || status >= 300 || (body == null ? void 0 : body.code) !== 0) {
+          return { status, data: body };
+        }
+        const enc = body.data;
+        if ((enc == null ? void 0 : enc.iv) && (enc == null ? void 0 : enc.ciphertext)) {
+          const iv = b64uDecode(enc.iv);
+          const ct = b64uDecode(enc.ciphertext);
+          const aad = utf8Encode(
+            JSON.stringify([PLAY_V2_VERSION, session.kid, session.site, requestId])
+          );
+          let plain;
+          const decSubtle = (_b = getWebCrypto()) == null ? void 0 : _b.subtle;
+          if (session.subtleAesKey && subtleVerified && decSubtle) {
+            const decBuf = yield decSubtle.decrypt(
+              {
+                name: "AES-GCM",
+                iv,
+                additionalData: aad,
+                tagLength: 128
+              },
+              session.subtleAesKey,
+              ct
+            );
+            plain = new Uint8Array(decBuf);
+          } else if (session.aesKeyBytes) {
+            plain = aes256GcmDecryptJs(session.aesKeyBytes, iv, aad, ct);
+          } else {
+            return { status: 500, data: null };
+          }
+          return {
+            status,
+            data: __spreadProps(__spreadValues({}, body), { data: JSON.parse(utf8Decode(plain)) })
+          };
+        }
+        return { status, data: body };
       }
-      return { status, data: body };
-    }
-    return { status: 500, data: null };
+      return { status: 500, data: null };
+    });
   }
 
   // ../../.gemini/antigravity-cli/brain/ad04cf59-2e8b-4a94-9ea6-9c1be94ad6ea/scratch/moviebox-nuvio-entry.ts
@@ -1265,225 +1460,238 @@ var __MovieBoxNuvio = (() => {
     if (subj.hasResource === false) score -= 40;
     return score;
   }
-  async function resolveMetadata(tmdbId, isMovie, extraArgs) {
-    var _a;
-    extraArgs = extraArgs || {};
-    let title = extraArgs.title || extraArgs.name || "";
-    let year = extraArgs.year || (extraArgs.releaseDate ? String(extraArgs.releaseDate).slice(0, 4) : "");
-    const cleanId = String(tmdbId || "").trim().replace(/^(?:tmdb|imdb|series|movie):/i, "").replace(/:\d+:\d+$/, "");
-    if (title && year) return { title, year: String(year).slice(0, 4) };
-    if (/^tt\d+$/i.test(cleanId)) {
-      try {
-        const r = await fetchWithTimeout(`https://v3-cinemeta.strem.io/meta/${isMovie ? "movie" : "series"}/${cleanId}.json`, { headers: { "User-Agent": DEFAULT_UA } }, 6e3);
-        if (r.ok) {
-          const d = await r.json();
-          if ((_a = d == null ? void 0 : d.meta) == null ? void 0 : _a.name) return { title: d.meta.name, year: String(d.meta.year || "").slice(0, 4) };
+  function resolveMetadata(tmdbId, isMovie, extraArgs) {
+    return __async(this, null, function* () {
+      var _a;
+      extraArgs = extraArgs || {};
+      let title = extraArgs.title || extraArgs.name || "";
+      let year = extraArgs.year || (extraArgs.releaseDate ? String(extraArgs.releaseDate).slice(0, 4) : "");
+      const cleanId = String(tmdbId || "").trim().replace(/^(?:tmdb|imdb|series|movie):/i, "").replace(/:\d+:\d+$/, "");
+      if (title && year) return { title, year: String(year).slice(0, 4) };
+      if (/^tt\d+$/i.test(cleanId)) {
+        try {
+          const r = yield fetchWithTimeout(`https://v3-cinemeta.strem.io/meta/${isMovie ? "movie" : "series"}/${cleanId}.json`, { headers: { "User-Agent": DEFAULT_UA } }, 6e3);
+          if (r.ok) {
+            const d = yield r.json();
+            if ((_a = d == null ? void 0 : d.meta) == null ? void 0 : _a.name) return { title: d.meta.name, year: String(d.meta.year || "").slice(0, 4) };
+          }
+        } catch (e) {
         }
-      } catch (e) {
       }
-    }
-    const tt = isMovie ? "movie" : "tv";
-    for (const url of [
-      `${TMDB_PROXY_URL}/${tt}/${cleanId}?language=en-US`,
-      `${TMDB_DIRECT_URL}/${tt}/${cleanId}?api_key=${TMDB_API_KEY}&language=en-US`
-    ]) {
-      try {
-        const r = await fetchWithTimeout(url, { headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" } }, 6500);
-        if (!r.ok) continue;
-        const d = await r.json();
-        if ((d == null ? void 0 : d.title) || (d == null ? void 0 : d.name)) {
-          return { title: d.title || d.name, year: String(d.release_date || d.first_air_date || "").slice(0, 4) };
+      const tt = isMovie ? "movie" : "tv";
+      for (const url of [
+        `${TMDB_PROXY_URL}/${tt}/${cleanId}?language=en-US`,
+        `${TMDB_DIRECT_URL}/${tt}/${cleanId}?api_key=${TMDB_API_KEY}&language=en-US`
+      ]) {
+        try {
+          const r = yield fetchWithTimeout(url, { headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" } }, 6500);
+          if (!r.ok) continue;
+          const d = yield r.json();
+          if ((d == null ? void 0 : d.title) || (d == null ? void 0 : d.name)) {
+            return { title: d.title || d.name, year: String(d.release_date || d.first_air_date || "").slice(0, 4) };
+          }
+        } catch (e) {
         }
-      } catch (e) {
       }
-    }
-    return { title, year: String(year || "").slice(0, 4) };
+      return { title, year: String(year || "").slice(0, 4) };
+    });
   }
-  async function searchWeb(keyword) {
-    try {
-      const r = await fetchWithTimeout(`${BASE_URL}/web/searchResult?keyword=${encodeURIComponent(keyword)}`, {
-        headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
-      }, 1e4);
-      if (!r.ok) return [];
-      const html = await r.text();
-      const nuxt = extractNuxtJson(html);
-      if (!nuxt) return [];
-      return collectSubjects(nuxt);
-    } catch (e) {
-      return [];
-    }
-  }
-  async function fetchCaptions(subjectId, detailPath, stream, referer) {
-    var _a;
-    try {
-      if (!(stream == null ? void 0 : stream.id) || !(stream == null ? void 0 : stream.format)) return [];
-      const qs = `format=${encodeURIComponent(stream.format)}&id=${encodeURIComponent(stream.id)}&subjectId=${encodeURIComponent(subjectId)}&detailPath=${encodeURIComponent(detailPath)}`;
-      const r = await fetchWithTimeout(`${BASE_URL}/wefeed-h5api-bff/subject/caption?${qs}`, {
-        headers: {
-          Cookie: "token=",
-          Accept: "application/json",
-          "User-Agent": DEFAULT_UA,
-          "x-client-info": JSON.stringify({ timezone: "Asia/Colombo" }),
-          "x-source": "",
-          Referer: referer
-        }
-      }, 7e3);
-      if (!r.ok) return [];
-      const j = await r.json();
-      const caps = ((_a = j == null ? void 0 : j.data) == null ? void 0 : _a.captions) || [];
-      return caps.filter((c) => c == null ? void 0 : c.url).slice(0, 8).map((c) => ({
-        url: c.url,
-        lang: c.lan || "en",
-        label: c.lanName || c.lan || "Subtitle"
-      }));
-    } catch (e) {
-      return [];
-    }
-  }
-  async function resolveStreamsForTarget(target, isMovie, se, ep) {
-    const watchQs = `id=${encodeURIComponent(target.subjectId)}&type=%2Fmovie%2Fdetail&detailSe=${!isMovie ? se : ""}&detailEp=${!isMovie ? ep : ""}&lang=en`;
-    const referer = `${BASE_URL}/movies/${target.detailPath}?${watchQs}`;
-    const params = new URLSearchParams({ subjectId: target.subjectId, detailPath: target.detailPath });
-    if (!isMovie) {
-      params.set("se", String(se));
-      params.set("ep", String(ep));
-    }
-    const reqHeaders = {
-      Cookie: "token=",
-      Accept: "application/json",
-      "User-Agent": DEFAULT_UA,
-      "x-client-info": JSON.stringify({ timezone: "Asia/Colombo" }),
-      "x-source": "",
-      Referer: referer,
-      Origin: BASE_URL,
-      "X-Request-Lang": "en"
-    };
-    const { status, data: json } = await fetchPlayV2(BASE_URL, params, reqHeaders);
-    if (status < 200 || status >= 300 || (json == null ? void 0 : json.code) !== 0 || !(json == null ? void 0 : json.data)) return [];
-    const allRaw = [
-      ...json.data.streams || [],
-      ...json.data.hls || [],
-      ...json.data.dash || []
-    ];
-    const nonVip = allRaw.filter((s) => s && s.url && !s.vipLocked);
-    const fullOnly = nonVip.filter((s) => !/\/preview\//i.test(String(s.url)) && (!isMovie || !s.duration || Number(s.duration) > 960));
-    const sources = fullOnly.length > 0 ? fullOnly : [];
-    if (!sources.length) return [];
-    const subs = await fetchCaptions(target.subjectId, target.detailPath, sources[0], referer);
-    const out = [];
-    for (const s of sources) {
-      const fmt = String(s.format || "").toUpperCase();
-      const isDash = fmt === "DASH" || fmt === "MPD" || /\.mpd(\?|$)/i.test(s.url);
-      const isHls = fmt === "HLS" || fmt === "M3U8" || /\.m3u8(\?|$)/i.test(s.url);
-      const type = isDash ? "mpd" : isHls ? "m3u8" : "mp4";
-      const q = qualityLabel(s.resolutions, s.url);
-      const size = formatBytes(s.size);
-      const dur = formatDuration(s.duration);
-      const hdrs = {
-        Referer: `${BASE_URL}/`,
-        Origin: BASE_URL,
-        "User-Agent": DEFAULT_UA
-      };
-      if (s.signHeaderKey && s.signCookie && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(s.signHeaderKey)) {
-        hdrs[s.signHeaderKey] = s.signCookie;
-      }
-      const isDownloadable = type === "mp4";
-      const safeFile = `${target.title} [${target.label}] ${q}.mp4`.replace(/[\\/:*?"<>|]+/g, "_");
-      out.push({
-        name: `MovieBox | ${target.label} \u2022 ${q}${size ? ` (${size})` : ""}`,
-        title: `${target.title} [${target.label}] - ${q} ${type.toUpperCase()}${dur ? ` \u2022 ${dur}` : ""}${size ? ` \u2022 ${size}` : ""}`,
-        url: s.url,
-        downloadUrl: isDownloadable ? s.url : void 0,
-        download: isDownloadable,
-        quality: q,
-        size: size || void 0,
-        duration: Number(s.duration) || void 0,
-        type,
-        format: type,
-        provider: "moviebox",
-        headers: hdrs,
-        subtitles: subs,
-        behaviorHints: isDownloadable ? { filename: safeFile } : void 0,
-        _score: (isDownloadable ? 100 : 0) + qRank(q) * 20 + (/hindi/i.test(target.label) ? 15 : 0)
-      });
-    }
-    return out;
-  }
-  async function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
-    try {
-      const isMovie = mediaType !== "tv" && mediaType !== "series" && mediaType !== "anime";
-      const se = isMovie ? 0 : parseInt(season, 10) || 1;
-      const ep = isMovie ? 0 : parseInt(episode, 10) || 1;
-      const meta = await resolveMetadata(tmdbId, isMovie, extraArgs);
-      if (!meta.title) return [];
-      const candidates = await searchWeb(meta.title);
-      const scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 35).sort((a, b) => b.score - a.score);
-      if (!scored.length) return [];
-      const best = scored[0].s;
-      const targets = [];
-      const seenIds = /* @__PURE__ */ new Set();
-      const addTarget = (sid, dp, label, title) => {
-        if (!sid || !dp || seenIds.has(sid)) return;
-        seenIds.add(sid);
-        targets.push({ subjectId: String(sid), detailPath: String(dp), label, title });
-      };
+  function searchWeb(keyword) {
+    return __async(this, null, function* () {
       try {
-        const dr = await fetchWithTimeout(`${BASE_URL}/moviesDetail/${best.detailPath}`, {
+        const r = yield fetchWithTimeout(`${BASE_URL}/web/searchResult?keyword=${encodeURIComponent(keyword)}`, {
           headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
         }, 1e4);
-        if (dr.ok) {
-          const detail = findDetail(extractNuxtJson(await dr.text()));
-          const subj = detail == null ? void 0 : detail.subject;
-          if (subj) {
-            const dubs = Array.isArray(subj.dubs) ? subj.dubs : [];
-            for (const d of dubs) {
-              if ((d == null ? void 0 : d.subjectId) && (d == null ? void 0 : d.detailPath)) {
-                addTarget(d.subjectId, d.detailPath, d.lanName || d.lanCode || "Dub", subj.title || best.title);
+        if (!r.ok) return [];
+        const html = yield r.text();
+        const nuxt = extractNuxtJson(html);
+        if (!nuxt) return [];
+        return collectSubjects(nuxt);
+      } catch (e) {
+        return [];
+      }
+    });
+  }
+  function fetchCaptions(subjectId, detailPath, stream, referer) {
+    return __async(this, null, function* () {
+      var _a;
+      try {
+        if (!(stream == null ? void 0 : stream.id) || !(stream == null ? void 0 : stream.format)) return [];
+        const qs = `format=${encodeURIComponent(stream.format)}&id=${encodeURIComponent(stream.id)}&subjectId=${encodeURIComponent(subjectId)}&detailPath=${encodeURIComponent(detailPath)}`;
+        const r = yield fetchWithTimeout(`${BASE_URL}/wefeed-h5api-bff/subject/caption?${qs}`, {
+          headers: {
+            Cookie: "token=",
+            Accept: "application/json",
+            "User-Agent": DEFAULT_UA,
+            "x-client-info": JSON.stringify({ timezone: "Asia/Colombo" }),
+            "x-source": "",
+            Referer: referer
+          }
+        }, 7e3);
+        if (!r.ok) return [];
+        const j = yield r.json();
+        const caps = ((_a = j == null ? void 0 : j.data) == null ? void 0 : _a.captions) || [];
+        return caps.filter((c) => c == null ? void 0 : c.url).slice(0, 8).map((c) => ({
+          url: c.url,
+          lang: c.lan || "en",
+          label: c.lanName || c.lan || "Subtitle"
+        }));
+      } catch (e) {
+        return [];
+      }
+    });
+  }
+  function resolveStreamsForTarget(target, isMovie, se, ep) {
+    return __async(this, null, function* () {
+      const watchQs = `id=${encodeURIComponent(target.subjectId)}&type=%2Fmovie%2Fdetail&detailSe=${!isMovie ? se : ""}&detailEp=${!isMovie ? ep : ""}&lang=en`;
+      const referer = `${BASE_URL}/movies/${target.detailPath}?${watchQs}`;
+      const params = [
+        ["subjectId", target.subjectId],
+        ["detailPath", target.detailPath]
+      ];
+      if (!isMovie) {
+        params.push(["se", String(se)]);
+        params.push(["ep", String(ep)]);
+      }
+      const reqHeaders = {
+        Cookie: "token=",
+        Accept: "application/json",
+        "User-Agent": DEFAULT_UA,
+        "x-client-info": JSON.stringify({ timezone: "Asia/Colombo" }),
+        "x-source": "",
+        Referer: referer,
+        Origin: BASE_URL,
+        "X-Request-Lang": "en"
+      };
+      const { status, data: json } = yield fetchPlayV2(BASE_URL, params, reqHeaders);
+      if (status < 200 || status >= 300 || (json == null ? void 0 : json.code) !== 0 || !(json == null ? void 0 : json.data)) return [];
+      const allRaw = [
+        ...json.data.streams || [],
+        ...json.data.hls || [],
+        ...json.data.dash || []
+      ];
+      const nonVip = allRaw.filter((s) => s && s.url && !s.vipLocked);
+      const fullOnly = nonVip.filter((s) => !/\/preview\//i.test(String(s.url)) && (!isMovie || !s.duration || Number(s.duration) > 960));
+      const sources = fullOnly.length > 0 ? fullOnly : [];
+      if (!sources.length) return [];
+      const subs = yield fetchCaptions(target.subjectId, target.detailPath, sources[0], referer);
+      const out = [];
+      for (const s of sources) {
+        const fmt = String(s.format || "").toUpperCase();
+        const isDash = fmt === "DASH" || fmt === "MPD" || /\.mpd(\?|$)/i.test(s.url);
+        const isHls = fmt === "HLS" || fmt === "M3U8" || /\.m3u8(\?|$)/i.test(s.url);
+        const type = isDash ? "mpd" : isHls ? "m3u8" : "mp4";
+        const q = qualityLabel(s.resolutions, s.url);
+        const size = formatBytes(s.size);
+        const dur = formatDuration(s.duration);
+        const hdrs = {
+          Referer: `${BASE_URL}/`,
+          Origin: BASE_URL,
+          "User-Agent": DEFAULT_UA
+        };
+        if (s.signHeaderKey && s.signCookie && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(s.signHeaderKey)) {
+          hdrs[s.signHeaderKey] = s.signCookie;
+        }
+        const isDownloadable = type === "mp4";
+        const safeFile = `${target.title} [${target.label}] ${q}.mp4`.replace(/[\\/:*?"<>|]+/g, "_");
+        out.push({
+          name: `MovieBox | ${target.label} \u2022 ${q}${size ? ` (${size})` : ""}`,
+          title: `${target.title} [${target.label}] - ${q} ${type.toUpperCase()}${dur ? ` \u2022 ${dur}` : ""}${size ? ` \u2022 ${size}` : ""}`,
+          url: s.url,
+          downloadUrl: isDownloadable ? s.url : void 0,
+          download: isDownloadable,
+          quality: q,
+          size: size || void 0,
+          duration: Number(s.duration) || void 0,
+          type,
+          format: type,
+          provider: "moviebox",
+          headers: hdrs,
+          subtitles: subs,
+          behaviorHints: isDownloadable ? { filename: safeFile } : void 0,
+          _score: (isDownloadable ? 100 : 0) + qRank(q) * 20 + (/hindi/i.test(target.label) ? 15 : 0)
+        });
+      }
+      return out;
+    });
+  }
+  function getStreams(tmdbId, mediaType, season, episode, extraArgs) {
+    return __async(this, null, function* () {
+      try {
+        const isMovie = mediaType !== "tv" && mediaType !== "series" && mediaType !== "anime";
+        const se = isMovie ? 0 : parseInt(season, 10) || 1;
+        const ep = isMovie ? 0 : parseInt(episode, 10) || 1;
+        const meta = yield resolveMetadata(tmdbId, isMovie, extraArgs);
+        if (!meta.title) return [];
+        const candidates = yield searchWeb(meta.title);
+        const scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 35).sort((a, b) => b.score - a.score);
+        if (!scored.length) return [];
+        const best = scored[0].s;
+        const targets = [];
+        const seenIds = /* @__PURE__ */ new Set();
+        const addTarget = (sid, dp, label, title) => {
+          if (!sid || !dp || seenIds.has(sid)) return;
+          seenIds.add(sid);
+          targets.push({ subjectId: String(sid), detailPath: String(dp), label, title });
+        };
+        try {
+          const dr = yield fetchWithTimeout(`${BASE_URL}/moviesDetail/${best.detailPath}`, {
+            headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,application/xhtml+xml", Referer: `${BASE_URL}/` }
+          }, 1e4);
+          if (dr.ok) {
+            const detail = findDetail(extractNuxtJson(yield dr.text()));
+            const subj = detail == null ? void 0 : detail.subject;
+            if (subj) {
+              const dubs = Array.isArray(subj.dubs) ? subj.dubs : [];
+              for (const d of dubs) {
+                if ((d == null ? void 0 : d.subjectId) && (d == null ? void 0 : d.detailPath)) {
+                  addTarget(d.subjectId, d.detailPath, d.lanName || d.lanCode || "Dub", subj.title || best.title);
+                }
+              }
+              if (subj.subjectId && subj.detailPath) {
+                addTarget(subj.subjectId, subj.detailPath, /hindi/i.test(subj.title || "") ? "Hindi" : "Original", subj.title || best.title);
               }
             }
-            if (subj.subjectId && subj.detailPath) {
-              addTarget(subj.subjectId, subj.detailPath, /hindi/i.test(subj.title || "") ? "Hindi" : "Original", subj.title || best.title);
-            }
+          }
+        } catch (e) {
+        }
+        for (const item of scored.slice(0, 3)) {
+          const s = item.s;
+          const lbl = /\[hindi\]/i.test(s.title || "") ? "Hindi" : "Original";
+          if (s.subjectId && s.detailPath) addTarget(s.subjectId, s.detailPath, lbl, s.title);
+        }
+        targets.sort((a, b) => {
+          const rank = (lbl) => {
+            const l = lbl.toLowerCase();
+            if (l.includes("hindi")) return 95;
+            if (l.includes("english") || l.includes("original")) return 90;
+            if (l.includes("tamil")) return 70;
+            if (l.includes("telugu")) return 65;
+            return 30;
+          };
+          return rank(b.label) - rank(a.label);
+        });
+        const batches = yield Promise.all(
+          targets.slice(0, 3).map((t) => resolveStreamsForTarget(t, isMovie, se, ep).catch(() => []))
+        );
+        const streams = [];
+        const seenUrls = /* @__PURE__ */ new Set();
+        for (const batch of batches) {
+          for (const st of batch) {
+            if (seenUrls.has(st.url)) continue;
+            seenUrls.add(st.url);
+            streams.push(st);
           }
         }
+        streams.sort((a, b) => (b._score || 0) - (a._score || 0));
+        return streams.map((_a) => {
+          var _b = _a, { _score } = _b, rest = __objRest(_b, ["_score"]);
+          return rest;
+        });
       } catch (e) {
+        return [];
       }
-      for (const item of scored.slice(0, 3)) {
-        const s = item.s;
-        const lbl = /\[hindi\]/i.test(s.title || "") ? "Hindi" : "Original";
-        if (s.subjectId && s.detailPath) addTarget(s.subjectId, s.detailPath, lbl, s.title);
-      }
-      targets.sort((a, b) => {
-        const rank = (lbl) => {
-          const l = lbl.toLowerCase();
-          if (l.includes("hindi")) return 95;
-          if (l.includes("english") || l.includes("original")) return 90;
-          if (l.includes("tamil")) return 70;
-          if (l.includes("telugu")) return 65;
-          return 30;
-        };
-        return rank(b.label) - rank(a.label);
-      });
-      const batches = await Promise.all(
-        targets.slice(0, 3).map((t) => resolveStreamsForTarget(t, isMovie, se, ep).catch(() => []))
-      );
-      const streams = [];
-      const seenUrls = /* @__PURE__ */ new Set();
-      for (const batch of batches) {
-        for (const st of batch) {
-          if (seenUrls.has(st.url)) continue;
-          seenUrls.add(st.url);
-          streams.push(st);
-        }
-      }
-      streams.sort((a, b) => (b._score || 0) - (a._score || 0));
-      return streams.map((_a) => {
-        var _b = _a, { _score } = _b, rest = __objRest(_b, ["_score"]);
-        return rest;
-      });
-    } catch (e) {
-      return [];
-    }
+    });
   }
   return __toCommonJS(moviebox_nuvio_entry_exports);
 })();

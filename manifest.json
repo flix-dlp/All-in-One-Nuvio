@@ -1,6 +1,6 @@
 {
   "name": "All-in-One-Nuvio",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "High-speed Bollywood, Hollywood, Anime, K-Drama & Cartoons streams (22 standalone providers incl. MovieBox play/v2 fix, 4KHDHub, Vegamovies, MoviesDrive, RareAnimes, AnimeWorld, Anikoto, KickAssAnime, KissKh, DramaCool, MoviezWap, Kartoons2 & Internet Archive)",
   "scrapers": [
     {
@@ -91,7 +91,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "MovieBox full-length MP4 playback/downloads and DASH streams via encrypted play/v2 (filters out 15m preview clips)",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "author": "ModFlix Team",
       "supportedTypes": [
         "movie",
@@ -698,7 +698,7 @@
       "id": "moviebox",
       "name": "🎬 MovieBox Streams",
       "description": "MovieBox full-length MP4 playback/downloads and DASH streams via encrypted play/v2 (filters out 15m preview clips)",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "author": "ModFlix Team",
       "supportedTypes": [
         "movie",
