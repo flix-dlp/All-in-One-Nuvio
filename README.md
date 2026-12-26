@@ -19,7 +19,7 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 
 ---
 
-## 📦 Included Providers (v2.2.2 — 22 Nuvio Providers / 27 Vega Providers)
+## 📦 Included Providers (v2.2.3 — 10 Nuvio Providers)
 
 | Provider | ID | Description | Audio / Quality |
 | :--- | :--- | :--- | :--- |
@@ -33,18 +33,6 @@ Provides high-speed **Castle VIP** (AES-128 Decrypted), **NetMirror Net77** (Mul
 | **🎥 Vidbox Multi-Source** | `vidbox` | Direct `vidbox.ac` multi-audio HLS streams and downloadable MKV/MP4 files for movies, TV shows & anime | Hindi, English, Tamil, Telugu, Multi-Audio & Subtitles |
 | **🍿 HiStream Direct & Hindi** | `histream` | Direct Cloudflare R2 MKV/MP4 playback and downloads for movies, series, anime & Indian shows (Bigg Boss) | Hindi, Dual Audio, English, Tamil, Telugu & Subtitles |
 | **📁 111477 Direct (.mkv)** | `111477` | Direct 4K/1080p/720p MKV & MP4 streams for movies & TV series | English / Multi |
-| **🎞️ 4KHDHub Direct** | `4khdhub` | Direct MKV streams via HubCloud (CF Storage R2, CF Worker, Pixeldrain) | Hindi, English, Multi-Audio (4K, 1080p, 720p) |
-| **🍿 Vegamovies Direct** | `vegamovies` | Dual-Audio MKV streams via HubCloud (CF Storage R2, CF Worker, Pixeldrain) | Hindi, English, Multi-Audio (480p–4K) |
-| **💾 MoviesDrive Direct** | `moviesdrive` | Dual-Audio MKV streams via HubCloud (CF Storage R2, CF Worker, Pixeldrain) | Hindi, English, Multi-Audio (480p–4K) |
-| **🐉 RareAnimes Hindi** | `rareanimes` | Hindi-dubbed & Multi-Audio anime MKV via Cloudflare R2 / HubCloud | Hindi, Japanese, English, Tamil, Telugu |
-| **🎬 MoviezWap South** | `moviezwap` | Direct MP4 playback & downloads for South Indian movies | Telugu, Tamil, Hindi |
-| **💖 KissKh K-Drama** | `kisskh` | K-Drama, Asian Drama & anime HLS/MP4 streams with subtitles | Korean, Chinese, Japanese, Thai, English |
-| **🎭 DramaCool Asian** | `dramacool` | K-Drama & Asian Drama adaptive HLS streams (VidBasic AES) | Korean, Chinese, Japanese, Thai, English |
-| **⚔️ KickAssAnime** | `kickassanime` | Sub & Dub anime adaptive HLS streams with subtitles | Japanese, English |
-| **🌸 Anikoto Anime** | `anikoto` | Sub & Dub anime adaptive HLS streams (MegaPlay AES-256-CBC) | Japanese, English, Multi |
-| **🌍 AnimeWorld Hindi** | `animeworld` | Hindi & Multi-Audio anime HLS streams (ZephyrFlick & AbyssPlayer) | Hindi, Tamil, Telugu, Japanese, English |
-| **🧸 Kartoons2 Hindi** | `kartoons2` | Hindi cartoons & anime (Doraemon, Shin Chan, Pokemon, Ben 10) | Hindi, English |
-| **🏛️ Internet Archive** | `internetarchive` | Public domain & open-licensed classic movies/TV up to 1080p with subtitles | English / Multi |
 
 ---
 

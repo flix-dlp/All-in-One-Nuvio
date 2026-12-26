@@ -1,5 +1,5 @@
 /**
- * MovieBox Provider Plugin for Nuvio (v2.2.2 - Hermes-Safe BigInt-Free play/v2)
+ * MovieBox Provider Plugin for Nuvio (v2.2.3 - Hermes-Safe BigInt-Free play/v2)
  *
  * Uses officialmoviebox.com encrypted /wefeed-h5api-bff/subject/play/v2
  * with pure-JS Solinas P-256 ECDH / HKDF / HMAC / AES-256-GCM (ZERO BigInt,
@@ -1455,6 +1455,7 @@ var __MovieBoxNuvio = (() => {
     if (s.includes("480")) return 1;
     return 0;
   }
+  const STOP_WORDS = new Set(["the", "of", "a", "an", "and", "in", "on", "to", "for", "is", "at"]);
   function scoreCandidate(subj, targetTitle, targetYear, isMovie, season) {
     const rawTitle = String(subj.title || "");
     if (/\b(guitar|piano|cover|8d audio|ambient|session|lyrics|remix|ost|soundtrack|ringtone|trailer|teaser|full video|karaoke|slowed|reverb|edit|status|reaction)\b/i.test(rawTitle)) {
@@ -1463,27 +1464,49 @@ var __MovieBoxNuvio = (() => {
     const cleanCand = norm(rawTitle.replace(/\[[^\]]*\]/g, " "));
     const cleanTarget = norm(targetTitle);
     if (!cleanCand || !cleanTarget) return -50;
+    const sType = Number(subj.subjectType || 0);
+    if (isMovie && sType === 2) return -100;
+    if (!isMovie && sType === 1) return -100;
+    const tYear = Number(String(targetYear || "").slice(0, 4));
+    const candYear = Number(String(subj.releaseDate || "").slice(0, 4));
+    const hasYears = tYear >= 1900 && tYear <= 2100 && candYear >= 1900 && candYear <= 2100;
+    const yearDiff = hasYears ? Math.abs(candYear - tYear) : -1;
+    if (isMovie && yearDiff >= 3) return -100;
     let score = 0;
+    const wordBoundaryIncludes = (hay, needle) => (" " + hay + " ").includes(" " + needle + " ");
     if (cleanCand === cleanTarget) score += 90;
     else if (cleanCand.startsWith(cleanTarget + " ")) score += 65;
-    else if (cleanCand.includes(cleanTarget)) score += 45;
+    else if (wordBoundaryIncludes(cleanCand, cleanTarget) && cleanTarget.length >= 6) score += 50;
     else {
       const foldCand = foldIndic(cleanCand);
       const foldTarget = foldIndic(cleanTarget);
       if (foldTarget.length >= 6 && foldCand === foldTarget) score += 85;
       else if (foldTarget.length >= 6 && foldCand.startsWith(foldTarget + " ")) score += 60;
-      else if (foldTarget.length >= 6 && foldCand.includes(foldTarget)) score += 45;
+      else if (foldTarget.length >= 6 && wordBoundaryIncludes(foldCand, foldTarget)) score += 50;
       else {
-        const words = cleanTarget.split(" ").filter((w) => w.length > 1);
-        const hits = words.filter((w) => cleanCand.includes(w)).length;
-        if (!words.length || hits / words.length < 0.7) return -50;
-        score += Math.round(hits / words.length * 40);
+        const targetWords = cleanTarget.split(" ").filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+        const candWords = cleanCand.split(" ").filter(Boolean);
+        const foldCandWords = foldCand.split(" ").filter(Boolean);
+        if (targetWords.length < 2) return -50;
+        let lastPos = -1;
+        let hits = 0;
+        for (const w of targetWords) {
+          const fw = foldIndic(w);
+          const pos = candWords.findIndex((cw, idx) => idx > lastPos && (cw === w || (fw.length >= 5 && foldCandWords[idx] === fw)));
+          if (pos === -1) {
+            if (hits === 0) return -50;
+            continue;
+          }
+          lastPos = pos;
+          hits++;
+        }
+        if (hits / targetWords.length < 0.85) return -50;
+        score += Math.round(hits / targetWords.length * 55);
       }
     }
-    const sType = Number(subj.subjectType || 0);
-    if (isMovie && sType === 2) score -= 50;
-    if (!isMovie && sType === 1) score -= 50;
-    if (targetYear && String(subj.releaseDate || "").startsWith(targetYear)) score += 30;
+    if (yearDiff === 0) score += 30;
+    else if (yearDiff === 1) score += 15;
+    else if (isMovie && yearDiff === 2) score -= 20;
     if (!isMovie && season > 0) {
       const sm = rawTitle.match(/\bS(\d+)\b|\bSeason\s*(\d+)\b/i);
       if (sm && Number(sm[1] || sm[2]) === season) score += 25;
@@ -1659,7 +1682,7 @@ var __MovieBoxNuvio = (() => {
         let scored = [];
         for (const q of queries) {
           const candidates = yield searchWeb(q);
-          scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 35).sort((a, b) => b.score - a.score);
+          scored = candidates.map((s) => ({ s, score: scoreCandidate(s, meta.title, meta.year, isMovie, se) })).filter((x) => x.score >= 50).sort((a, b) => b.score - a.score);
           if (scored.length) break;
         }
         if (!scored.length) return [];
@@ -1692,8 +1715,15 @@ var __MovieBoxNuvio = (() => {
           }
         } catch (e) {
         }
-        for (const item of scored.slice(0, 3)) {
+        const bestScore = scored[0].score;
+        const bestNorm = foldIndic(String(best.title || "").replace(/\[[^\]]*\]/g, " "));
+        if (!targets.length && best.subjectId && best.detailPath) {
+          addTarget(best.subjectId, best.detailPath, /\[hindi\]/i.test(best.title || "") ? "Hindi" : "Original", best.title);
+        }
+        for (const item of scored.slice(1, 3)) {
           const s = item.s;
+          const sNorm = foldIndic(String(s.title || "").replace(/\[[^\]]*\]/g, " "));
+          if (item.score < bestScore - 15 || sNorm !== bestNorm) continue;
           const lbl = /\[hindi\]/i.test(s.title || "") ? "Hindi" : "Original";
           if (s.subjectId && s.detailPath) addTarget(s.subjectId, s.detailPath, lbl, s.title);
         }
