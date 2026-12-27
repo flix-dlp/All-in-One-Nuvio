@@ -1,13 +1,13 @@
 {
   "name": "All-in-One-Nuvio",
-  "version": "2.2.4",
-  "description": "High-speed Bollywood, Hollywood & Anime streams (10 standalone providers incl. MovieBox h5-api search + play/v2 + TV BFF fix, Castle, Net77, Bingr, AniFam, RiveStream, StreamRip, VidBox, HiStream & 111477)",
+  "version": "2.2.5",
+  "description": "High-speed Bollywood, Hollywood & Anime streams (10 standalone providers incl. MovieBox h5-api search + play/v2 + TV BFF fix, Castle multi-host failover + AnyFilm download headers & real per-resolution URLs, Net77, Bingr, AniFam, RiveStream, StreamRip, VidBox, HiStream & 111477)",
   "scrapers": [
     {
       "id": "castle",
       "name": "🏰 Castle VIP Streams",
-      "description": "Direct Castle VIP Bollywood, Hollywood & TV series in 1080p with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)",
-      "version": "2.1.0",
+      "description": "Direct Castle VIP Bollywood, Hollywood & TV series with AnyFilm multi-host failover, okhttp/4.9.0 download headers, signed-URL protection & real per-resolution links (Hindi, English, Tamil, Telugu, etc.)",
+      "version": "2.2.0",
       "author": "ModFlix Team",
       "supportedTypes": [
         "movie",
@@ -295,8 +295,8 @@
     {
       "id": "castle",
       "name": "🏰 Castle VIP Streams",
-      "description": "Direct Castle VIP Bollywood, Hollywood & TV series in 1080p with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)",
-      "version": "2.1.0",
+      "description": "Direct Castle VIP Bollywood, Hollywood & TV series with AnyFilm multi-host failover, okhttp/4.9.0 download headers, signed-URL protection & real per-resolution links (Hindi, English, Tamil, Telugu, etc.)",
+      "version": "2.2.0",
       "author": "ModFlix Team",
       "supportedTypes": [
         "movie",

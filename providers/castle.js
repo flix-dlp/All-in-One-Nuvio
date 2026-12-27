@@ -6670,7 +6670,14 @@ var CryptoJS = (function () {
   var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
   var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
   var TMDB_MIRROR_URL = 'https://db.wecollege.net/3';
-  var CASTLE_BASE = 'https://api.hlowb.com';
+  var CASTLE_BASES = [
+    'https://api.hwnou.com',
+    'https://api.flucn.com',
+    'https://api.fszcxy.com',
+    'https://api.hlowb.com',
+    'https://api.castlemov.in'
+  ];
+  var activeCastleBase = CASTLE_BASES[0];
   var PKG = 'com.external.castle';
   var CHANNEL = 'IndiaA';
   var CLIENT = '1';
@@ -6678,21 +6685,78 @@ var CryptoJS = (function () {
   var REQUEST_TIMEOUT_MS = 9500;
 
   var API_HEADERS = {
-    'User-Agent': 'okhttp/4.9.3',
+    'User-Agent': 'okhttp/4.9.0',
     'Accept': 'application/json',
-    'Accept-Language': 'en-US,en;q=0.9',
-    'Referer': CASTLE_BASE
+    'Accept-Language': 'en-US,en;q=0.9'
   };
 
+  // Matches AnyFilm DownloadHeaders.kt (CASTLE_UA = "okhttp/4.9.0") to prevent CDN 403 downloads
   var PLAYBACK_HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
-    'Accept': 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5',
-    'Accept-Language': 'en-US,en;q=0.9',
-    'Sec-Fetch-Dest': 'video',
-    'Sec-Fetch-Mode': 'no-cors',
-    'Sec-Fetch-Site': 'cross-site',
-    'DNT': '1'
+    'User-Agent': 'okhttp/4.9.0',
+    'Accept': '*/*',
+    'Accept-Language': 'en-US,en;q=0.9'
   };
+
+  function getOrderedBases() {
+    var out = [activeCastleBase];
+    for (var i = 0; i < CASTLE_BASES.length; i++) {
+      if (CASTLE_BASES[i] !== activeCastleBase) out.push(CASTLE_BASES[i]);
+    }
+    return out;
+  }
+
+  function isSignedUrl(u) {
+    return /(?:Signature|KeyName|Expires)=/i.test(String(u || ''));
+  }
+
+  function detectQualityFromUrl(u, fallbackQuality) {
+    var s = String(u || '');
+    if (/\/(?:2160|4k)\//i.test(s)) return '4K';
+    if (/\/1080\//i.test(s)) return '1080p';
+    if (/\/720\//i.test(s)) return '720p';
+    if (/\/480\//i.test(s)) return '480p';
+    if (/\/360\//i.test(s)) return '360p';
+    return fallbackQuality || '720p';
+  }
+
+  function normalizeQualityLabel(q) {
+    var s = String(q || '720').replace(/^(SD|HD|FHD|UHD|4K)\s+/i, '');
+    var qLower = s.toLowerCase().replace(/p$/, '').trim();
+    if (qLower === '2160' || qLower === '4k') return '4K';
+    if (qLower === '1080') return '1080p';
+    if (qLower === '720') return '720p';
+    if (qLower === '480') return '480p';
+    if (qLower === '360') return '360p';
+    return qLower ? (qLower + 'p') : '720p';
+  }
+
+  function qualityFromResolutionCode(resCode) {
+    var r = Number(resCode);
+    if (r === 1) return '480p';
+    if (r === 2) return '720p';
+    if (r === 3) return '1080p';
+    if (r === 4) return '4K';
+    return '720p';
+  }
+
+  function resolutionCodeFromQuality(qNorm) {
+    if (qNorm === '480p') return 1;
+    if (qNorm === '720p') return 2;
+    if (qNorm === '1080p') return 3;
+    if (qNorm === '4K') return 4;
+    return 0;
+  }
+
+  function probeHeadOk(url) {
+    return fetchWithTimeout(url, {
+      method: 'HEAD',
+      headers: { 'User-Agent': PLAYBACK_HEADERS['User-Agent'] }
+    }, 3500).then(function (res) {
+      return Boolean(res && res.ok);
+    }).catch(function () {
+      return false;
+    });
+  }
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var ms = timeoutMs || REQUEST_TIMEOUT_MS;
@@ -6908,88 +6972,109 @@ var CryptoJS = (function () {
     return resolveCastleTmdb(cleanId, isTv, tType);
   }
 
-  function getSecurityKey() {
-    var url = CASTLE_BASE + '/v0.1/system/getSecurityKey/1?channel=' + CHANNEL + '&clientType=' + CLIENT + '&lang=' + LANG;
-    return request(url).then(function (r) {
-      return r.json();
-    }).then(function (data) {
-      if (data.code !== 200 || !data.data) throw new Error('Security key error: ' + JSON.stringify(data));
-      return data.data;
+  function castleRequest(path, options) {
+    var bases = getOrderedBases();
+    var idx = 0;
+    var lastErr = null;
+    function tryNext() {
+      if (idx >= bases.length) {
+        return Promise.reject(lastErr || new Error('All Castle API hosts failed'));
+      }
+      var base = bases[idx++];
+      var url = base + path;
+      return request(url, options, 1).then(function (res) {
+        activeCastleBase = base;
+        return res;
+      }).catch(function (err) {
+        lastErr = err;
+        return tryNext();
+      });
+    }
+    return tryNext();
+  }
+
+  function getSecurityKey(forceRefreshBase) {
+    var path = '/v0.1/system/getSecurityKey/1?channel=' + CHANNEL + '&clientType=' + CLIENT + '&lang=' + LANG;
+    var bases = getOrderedBases();
+    var idx = forceRefreshBase ? 1 : 0;
+    if (idx >= bases.length) idx = 0;
+    var lastErr = null;
+    function tryNext() {
+      if (idx >= bases.length) {
+        return Promise.reject(lastErr || new Error('Security key error across all Castle hosts'));
+      }
+      var base = bases[idx++];
+      return request(base + path, {}, 0).then(function (r) {
+        return r.json();
+      }).then(function (data) {
+        if (!data || data.code !== 200 || !data.data) {
+          throw new Error('Security key error: ' + JSON.stringify(data));
+        }
+        activeCastleBase = base;
+        return String(data.data);
+      }).catch(function (err) {
+        lastErr = err;
+        return tryNext();
+      });
+    }
+    return tryNext();
+  }
+
+  function castleGetDecrypted(secKey, path) {
+    return castleRequest(path).then(extractCipher).then(function (cipher) {
+      var decrypted = decryptCastle(cipher, secKey);
+      return JSON.parse(decrypted);
     });
   }
 
   function searchCastle(secKey, keyword) {
     var params = 'channel=' + CHANNEL + '&clientType=' + CLIENT + '&keyword=' + encodeURIComponent(keyword) +
                  '&lang=' + LANG + '&mode=1&packageName=' + PKG + '&page=1&size=30';
-    var url = CASTLE_BASE + '/film-api/v1.1.0/movie/searchByKeyword?' + params;
-    return request(url).then(extractCipher).then(function (cipher) {
-      var decrypted = decryptCastle(cipher, secKey);
-      return JSON.parse(decrypted);
-    });
+    return castleGetDecrypted(secKey, '/film-api/v1.1.0/movie/searchByKeyword?' + params);
   }
 
   function getDetails(secKey, movieId) {
-    var url = CASTLE_BASE + '/film-api/v1.9.9/movie?channel=' + CHANNEL + '&clientType=' + CLIENT +
-              '&lang=' + LANG + '&movieId=' + movieId + '&packageName=' + PKG;
-    return request(url).then(extractCipher).then(function (cipher) {
+    var path = '/film-api/v1.9.9/movie?channel=' + CHANNEL + '&clientType=' + CLIENT +
+               '&lang=' + LANG + '&movieId=' + encodeURIComponent(movieId) + '&packageName=' + PKG;
+    return castleGetDecrypted(secKey, path);
+  }
+
+  function fetchCastleVideo(secKey, movieId, episodeId, languageId, resolution) {
+    var path = '/film-api/v2.0.1/movie/getVideo2?clientType=' + CLIENT + '&packageName=' + PKG +
+               '&channel=' + CHANNEL + '&lang=' + LANG;
+    var body = {
+      mode: '1',
+      appMarket: 'GuanWang',
+      clientType: CLIENT,
+      woolUser: 'false',
+      apkSignKey: 'ED0955EB04E67A1D9F3305B95454FED485261475',
+      androidVersion: '13',
+      movieId: movieId.toString(),
+      episodeId: episodeId.toString(),
+      isNewUser: 'true',
+      resolution: (resolution || 2).toString(),
+      packageName: PKG
+    };
+    if (languageId !== undefined && languageId !== null && String(languageId) !== '') {
+      body.languageId = languageId.toString();
+    }
+
+    return castleRequest(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(extractCipher).then(function (cipher) {
       var decrypted = decryptCastle(cipher, secKey);
       return JSON.parse(decrypted);
     });
   }
 
   function getVideoV1(secKey, movieId, episodeId, languageId, resolution) {
-    var url = CASTLE_BASE + '/film-api/v2.0.1/movie/getVideo2?clientType=' + CLIENT + '&packageName=' + PKG +
-              '&channel=' + CHANNEL + '&lang=' + LANG;
-    var body = {
-      mode: '1',
-      appMarket: 'GuanWang',
-      clientType: CLIENT,
-      woolUser: 'false',
-      apkSignKey: 'ED0955EB04E67A1D9F3305B95454FED485261475',
-      androidVersion: '13',
-      movieId: movieId.toString(),
-      episodeId: episodeId.toString(),
-      languageId: languageId.toString(),
-      isNewUser: 'true',
-      resolution: (resolution || 2).toString(),
-      packageName: PKG
-    };
-
-    return request(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then(extractCipher).then(function (cipher) {
-      var decrypted = decryptCastle(cipher, secKey);
-      return JSON.parse(decrypted);
-    });
+    return fetchCastleVideo(secKey, movieId, episodeId, languageId, resolution);
   }
 
   function getVideo2(secKey, movieId, episodeId, resolution) {
-    var url = CASTLE_BASE + '/film-api/v2.0.1/movie/getVideo2?clientType=' + CLIENT + '&packageName=' + PKG +
-              '&channel=' + CHANNEL + '&lang=' + LANG;
-    var body = {
-      mode: '1',
-      appMarket: 'GuanWang',
-      clientType: CLIENT,
-      woolUser: 'false',
-      apkSignKey: 'ED0955EB04E67A1D9F3305B95454FED485261475',
-      androidVersion: '13',
-      movieId: movieId.toString(),
-      episodeId: episodeId.toString(),
-      isNewUser: 'true',
-      resolution: (resolution || 2).toString(),
-      packageName: PKG
-    };
-
-    return request(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then(extractCipher).then(function (cipher) {
-      var decrypted = decryptCastle(cipher, secKey);
-      return JSON.parse(decrypted);
-    });
+    return fetchCastleVideo(secKey, movieId, episodeId, null, resolution);
   }
 
   function formatSize(bytes) {
@@ -7007,16 +7092,15 @@ var CryptoJS = (function () {
     return isNaN(n) ? 0 : n;
   }
 
-  function processVideoResponse(raw, tmdbInfo, season, episode, label) {
-    var streams = [];
-    var block = extractDataBlock(raw);
-    var mainUrl = block.videoUrl;
-    if (!mainUrl) return streams;
+  function hasAdultUrl(u) {
+    return /\/(?:01_)?erotic\//i.test(String(u || ''));
+  }
 
+  function extractCastleSubtitles(block) {
     var subs = [];
-    if (block.subtitles && Array.isArray(block.subtitles)) {
+    if (block && block.subtitles && Array.isArray(block.subtitles)) {
       block.subtitles.forEach(function (s) {
-        if (s.url) {
+        if (s && s.url) {
           subs.push({
             url: s.url,
             language: s.abbreviate || 'en',
@@ -7025,88 +7109,170 @@ var CryptoJS = (function () {
         }
       });
     }
+    return subs;
+  }
 
+  function buildCastleStreamObj(streamUrl, qNorm, sizeBytes, isPreview, tmdbInfo, season, episode, label, subs) {
+    if (!streamUrl || hasAdultUrl(streamUrl)) return null;
     var titleStr = tmdbInfo.title || 'Movie';
     if (season && episode) {
       titleStr += ' S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0');
     }
-
-    var defaultQuality = '720p';
-
-    var hasAdultUrl = function (u) {
-      return /\/(?:01_)?erotic\//i.test(String(u || ''));
+    var badge = (qNorm === '4K') ? '4K UHD' : (qNorm === '1080p') ? '1080p FHD' : (qNorm === '720p') ? '720p HD' : (qNorm === '480p') ? '480p SD' : qNorm;
+    var sizeStr = formatSize(sizeBytes);
+    var sizeLabel = sizeStr ? ' (' + sizeStr + ')' : '';
+    var previewTag = isPreview ? ' [Preview]' : '';
+    var streamName = label ? 'Castle ' + label + previewTag + ' - ' + badge + sizeLabel : 'Castle' + previewTag + ' - ' + badge + sizeLabel;
+    var isHls = /\.m3u8(?:$|[?#])/i.test(streamUrl);
+    var behaviorHints = {
+      proxyHeaders: { request: PLAYBACK_HEADERS }
     };
+    var streamObj = {
+      name: streamName,
+      title: titleStr,
+      url: streamUrl,
+      quality: qNorm,
+      size: sizeStr,
+      type: isHls ? 'm3u8' : 'mp4',
+      format: isHls ? 'hls' : 'mp4',
+      headers: PLAYBACK_HEADERS,
+      provider: 'castle',
+      subtitles: subs,
+      behaviorHints: behaviorHints
+    };
+    if (isPreview) streamObj.isPreview = true;
+    if (!isHls) {
+      streamObj.download = true;
+      streamObj.downloadUrl = streamUrl;
+      behaviorHints.filename = (titleStr + ' ' + qNorm + '.mp4').replace(/[\\/:*?"<>|]+/g, '_');
+    }
+    return streamObj;
+  }
 
-    if (block.videos && Array.isArray(block.videos) && block.videos.length > 0) {
-      block.videos.forEach(function (v) {
-        var streamUrl = v.url || mainUrl;
-        if (hasAdultUrl(streamUrl)) return;
-        var q = v.resolutionDescription || v.resolution || defaultQuality;
-        q = q.replace(/^(SD|HD|FHD)\s+/i, '');
-        var qLower = q.toString().toLowerCase().replace(/p$/, '').trim();
-        var qNorm = qLower + 'p';
-        if (qLower === '2160' || qLower === '4k') qNorm = '4K';
-        else if (qLower === '1080') qNorm = '1080p';
-        else if (qLower === '720') qNorm = '720p';
-        else if (qLower === '480') qNorm = '480p';
-        else if (qLower === '360') qNorm = '360p';
-
-        var badge = (qNorm === '4K') ? '4K UHD' : (qNorm === '1080p') ? '1080p FHD' : (qNorm === '720p') ? '720p HD' : (qNorm === '480p') ? '480p SD' : qNorm;
-        var sizeStr = formatSize(v.size);
-        var sizeLabel = sizeStr ? ' (' + sizeStr + ')' : '';
-        var streamName = label ? 'Castle ' + label + ' - ' + badge + sizeLabel : 'Castle - ' + badge + sizeLabel;
-        var isHls = /\.m3u8(?:$|[?#])/i.test(streamUrl);
-        var streamObj = {
-          name: streamName,
-          title: titleStr,
-          url: streamUrl,
-          quality: qNorm,
-          size: sizeStr,
-          type: isHls ? 'm3u8' : 'mp4',
-          format: isHls ? 'hls' : 'mp4',
-          headers: PLAYBACK_HEADERS,
-          provider: 'castle',
-          subtitles: subs
-        };
-        if (!isHls) {
-          streamObj.download = true;
-          streamObj.downloadUrl = streamUrl;
-          streamObj.behaviorHints = {
-            filename: (titleStr + ' ' + qNorm + '.mp4').replace(/[\\/:*?"<>|]+/g, '_')
-          };
+  function findSizeForQuality(videos, qNorm, fallbackBytes) {
+    if (Array.isArray(videos)) {
+      var targetCode = resolutionCodeFromQuality(qNorm);
+      for (var i = 0; i < videos.length; i++) {
+        var v = videos[i];
+        if (!v) continue;
+        var vNorm = normalizeQualityLabel(v.resolutionDescription || qualityFromResolutionCode(v.resolution));
+        if ((targetCode && Number(v.resolution) === targetCode) || vNorm === qNorm) {
+          if (typeof v.size === 'number' && v.size > 0) return v.size;
         }
-        streams.push(streamObj);
-      });
-    } else if (!hasAdultUrl(mainUrl)) {
-      var sNorm = '720p';
-      var sBadge = '720p HD';
-      var sSizeStr = formatSize(block.size);
-      var sSizeLabel = sSizeStr ? ' (' + sSizeStr + ')' : '';
-      var sName = label ? 'Castle ' + label + ' - ' + sBadge + sSizeLabel : 'Castle - ' + sBadge + sSizeLabel;
-      var mainIsHls = /\.m3u8(?:$|[?#])/i.test(mainUrl);
-      var mainObj = {
-        name: sName,
-        title: titleStr,
-        url: mainUrl,
-        quality: sNorm,
-        size: sSizeStr,
-        type: mainIsHls ? 'm3u8' : 'mp4',
-        format: mainIsHls ? 'hls' : 'mp4',
-        headers: PLAYBACK_HEADERS,
-        provider: 'castle',
-        subtitles: subs
-      };
-      if (!mainIsHls) {
-        mainObj.download = true;
-        mainObj.downloadUrl = mainUrl;
-        mainObj.behaviorHints = {
-          filename: (titleStr + ' ' + sNorm + '.mp4').replace(/[\\/:*?"<>|]+/g, '_')
-        };
       }
-      streams.push(mainObj);
+    }
+    return fallbackBytes;
+  }
+
+  function processVideoResponse(raw, tmdbInfo, season, episode, label, requestedRes) {
+    var streams = [];
+    var block = extractDataBlock(raw);
+    if (!block || block.permissionDenied) return streams;
+    var mainUrl = block.videoUrl;
+    if (!mainUrl || hasAdultUrl(mainUrl)) return streams;
+
+    var subs = extractCastleSubtitles(block);
+    var isPreview = Boolean(block.isPreview || /index_preview/i.test(mainUrl));
+    var videos = Array.isArray(block.videos) ? block.videos : [];
+    var hasPerItemUrls = videos.some(function (v) { return Boolean(v && v.url); });
+
+    if (hasPerItemUrls) {
+      videos.forEach(function (v) {
+        if (!v || !v.url) return;
+        var qNorm = normalizeQualityLabel(v.resolutionDescription || qualityFromResolutionCode(v.resolution));
+        var obj = buildCastleStreamObj(v.url, qNorm, v.size || block.size, isPreview, tmdbInfo, season, episode, label, subs);
+        if (obj) streams.push(obj);
+      });
+      return streams;
     }
 
+    // Castle getVideo2 returns metadata-only `videos` entries (no `.url` field).
+    // Label only the actual URL returned so we never duplicate 720p as 1080p/480p.
+    var fallbackQ = qualityFromResolutionCode(requestedRes || 2);
+    var actualQ = detectQualityFromUrl(mainUrl, fallbackQ);
+    var sizeBytes = findSizeForQuality(videos, actualQ, block.size);
+    var mainObj = buildCastleStreamObj(mainUrl, actualQ, sizeBytes, isPreview, tmdbInfo, season, episode, label, subs);
+    if (mainObj) streams.push(mainObj);
     return streams;
+  }
+
+  function resolveTrackStreams(secKey, movieId, episodeId, languageId, tmdbInfo, season, episode, label) {
+    return fetchCastleVideo(secKey, movieId, episodeId, languageId, 2).then(function (baseRes) {
+      var baseBlock = extractDataBlock(baseRes);
+      if (!baseBlock || baseBlock.permissionDenied || !baseBlock.videoUrl || hasAdultUrl(baseBlock.videoUrl)) {
+        return [];
+      }
+
+      var baseUrl = String(baseBlock.videoUrl);
+      var subs = extractCastleSubtitles(baseBlock);
+      var isPreview = Boolean(baseBlock.isPreview || /index_preview/i.test(baseUrl));
+      var videos = Array.isArray(baseBlock.videos) ? baseBlock.videos : [];
+      var hasPerItemUrls = videos.some(function (v) { return Boolean(v && v.url); });
+      if (hasPerItemUrls) {
+        return processVideoResponse(baseRes, tmdbInfo, season, episode, label, 2);
+      }
+
+      var collected = processVideoResponse(baseRes, tmdbInfo, season, episode, label, 2);
+      var haveQualities = {};
+      collected.forEach(function (s) { haveQualities[s.quality] = true; });
+
+      var extraTasks = [];
+      // Fetch genuine 480p URL if listed & not already returned
+      var has480Meta = videos.some(function (v) { return v && Number(v.resolution) === 1 && !v.premiumProPermission; });
+      if (has480Meta && !haveQualities['480p']) {
+        extraTasks.push(
+          fetchCastleVideo(secKey, movieId, episodeId, languageId, 1)
+            .then(function (r1) { return processVideoResponse(r1, tmdbInfo, season, episode, label, 1); })
+            .catch(function () { return []; })
+        );
+      }
+      // Fetch genuine 1080p URL only when free (premiumProPermission !== true)
+      var hasFree1080Meta = videos.some(function (v) { return v && Number(v.resolution) === 3 && !v.premiumProPermission; });
+      if (hasFree1080Meta && !haveQualities['1080p']) {
+        extraTasks.push(
+          fetchCastleVideo(secKey, movieId, episodeId, languageId, 3)
+            .then(function (r3) { return processVideoResponse(r3, tmdbInfo, season, episode, label, 3); })
+            .catch(function () { return []; })
+        );
+      }
+
+      return Promise.all(extraTasks).then(function (extraLists) {
+        extraLists.forEach(function (list) {
+          if (Array.isArray(list)) {
+            list.forEach(function (s) {
+              collected.push(s);
+              haveQualities[s.quality] = true;
+            });
+          }
+        });
+
+        // AnyFilm signed-URL guard: NEVER rewrite /720/ on signed CDN URLs (403 Error 98).
+        if (!isSignedUrl(baseUrl) && baseUrl.indexOf('/720/') !== -1) {
+          var unsignedExtras = [];
+          if (!haveQualities['1080p']) {
+            var u1080 = baseUrl.replace('/720/', '/1080/');
+            unsignedExtras.push(
+              probeHeadOk(u1080).then(function (ok) {
+                if (!ok) return null;
+                return buildCastleStreamObj(u1080, '1080p', findSizeForQuality(videos, '1080p', null), isPreview, tmdbInfo, season, episode, label, subs);
+              })
+            );
+          }
+          if (!haveQualities['480p']) {
+            var u480 = baseUrl.replace('/720/', '/480/');
+            unsignedExtras.push(
+              Promise.resolve(buildCastleStreamObj(u480, '480p', findSizeForQuality(videos, '480p', null), isPreview, tmdbInfo, season, episode, label, subs))
+            );
+          }
+          return Promise.all(unsignedExtras).then(function (items) {
+            items.forEach(function (it) { if (it) collected.push(it); });
+            return collected;
+          });
+        }
+
+        return collected;
+      });
+    });
   }
 
   function cleanCastleTitle(str) {
@@ -7409,16 +7575,13 @@ var CryptoJS = (function () {
         var tracks = ep.tracks || [];
         var movieId = resolved.movieId;
 
-        // Fetch individual audio language tracks (e.g. Hindi, English, Tamil)
+        // Fetch individual audio language tracks (e.g. Hindi, English, Tamil) with genuine per-resolution URLs
         var trackPromises = [];
         tracks.forEach(function (t) {
           if (t.existIndividualVideo && t.languageId) {
             var langName = t.languageName || t.abbreviate || 'Audio';
             trackPromises.push(
-              getVideoV1(secKey, movieId, epId, t.languageId, 2)
-                .then(function (vRes) {
-                  return processVideoResponse(vRes, parsedTmdb, reqSeason, reqEpisode, '[' + langName + ']');
-                })
+              resolveTrackStreams(secKey, movieId, epId, t.languageId, parsedTmdb, reqSeason, reqEpisode, '[' + langName + ']')
                 .catch(function () { return []; })
             );
           }
@@ -7433,19 +7596,35 @@ var CryptoJS = (function () {
           if (allStreams.length > 0) return allStreams;
 
           // Fallback to shared video (v2)
-          return getVideo2(secKey, movieId, epId, 2).then(function (v2Res) {
-            return processVideoResponse(v2Res, parsedTmdb, reqSeason, reqEpisode, '[Shared]');
-          });
+          return resolveTrackStreams(secKey, movieId, epId, null, parsedTmdb, reqSeason, reqEpisode, '[Shared]');
         });
       });
     }).then(function (streams) {
       if (!streams || streams.length === 0) {
         return [];
       }
-      streams.sort(function (a, b) {
+      var byBase = {};
+      var deduped = [];
+      streams.forEach(function (s) {
+        if (!s || !s.url) return;
+        var baseKey = String(s.url).split('?')[0] + '|' + (s.quality || '');
+        if (!byBase[baseKey]) {
+          byBase[baseKey] = s;
+          deduped.push(s);
+        } else {
+          // If two language tracks share the exact same CDN playlist path, merge their labels
+          var prev = byBase[baseKey];
+          var mPrev = prev.name.match(/Castle \[([^\]]+)\]/);
+          var mCur = s.name.match(/Castle \[([^\]]+)\]/);
+          if (mPrev && mCur && mPrev[1].indexOf(mCur[1]) === -1) {
+            prev.name = prev.name.replace('Castle [' + mPrev[1] + ']', 'Castle [' + mPrev[1] + ' / ' + mCur[1] + ']');
+          }
+        }
+      });
+      deduped.sort(function (a, b) {
         return getQualityValue(b.quality) - getQualityValue(a.quality);
       });
-      return streams;
+      return deduped;
     }).catch(function (err) {
       console.error('[Nuvio Castle Provider] Extraction failed: ' + err.message);
       return [];
