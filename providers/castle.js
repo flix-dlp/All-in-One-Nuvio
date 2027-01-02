@@ -7096,6 +7096,15 @@ var CryptoJS = (function () {
     return /\/(?:01_)?erotic\//i.test(String(u || ''));
   }
 
+  function isBlockedCastleBlock(block) {
+    return !block || Boolean(block.permissionDenied) || Boolean(block.inBlacklist) || Boolean(block.versionTooLow);
+  }
+
+  function isPreviewStream(block, streamUrl) {
+    var u = String(streamUrl || '');
+    return Boolean((block && block.isPreview) || /index_preview|[\/_]preview\.(?:m3u8|mp4)(?:$|[?#])/i.test(u));
+  }
+
   function extractCastleSubtitles(block) {
     var subs = [];
     if (block && block.subtitles && Array.isArray(block.subtitles)) {
@@ -7113,7 +7122,7 @@ var CryptoJS = (function () {
   }
 
   function buildCastleStreamObj(streamUrl, qNorm, sizeBytes, isPreview, tmdbInfo, season, episode, label, subs) {
-    if (!streamUrl || hasAdultUrl(streamUrl)) return null;
+    if (!streamUrl || hasAdultUrl(streamUrl) || isPreview || isPreviewStream(null, streamUrl)) return null;
     var titleStr = tmdbInfo.title || 'Movie';
     if (season && episode) {
       titleStr += ' S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0');
@@ -7167,20 +7176,21 @@ var CryptoJS = (function () {
   function processVideoResponse(raw, tmdbInfo, season, episode, label, requestedRes) {
     var streams = [];
     var block = extractDataBlock(raw);
-    if (!block || block.permissionDenied) return streams;
+    if (isBlockedCastleBlock(block)) return streams;
     var mainUrl = block.videoUrl;
     if (!mainUrl || hasAdultUrl(mainUrl)) return streams;
 
     var subs = extractCastleSubtitles(block);
-    var isPreview = Boolean(block.isPreview || /index_preview/i.test(mainUrl));
+    var isPreview = isPreviewStream(block, mainUrl);
+    if (isPreview) return streams;
     var videos = Array.isArray(block.videos) ? block.videos : [];
     var hasPerItemUrls = videos.some(function (v) { return Boolean(v && v.url); });
 
     if (hasPerItemUrls) {
       videos.forEach(function (v) {
-        if (!v || !v.url) return;
+        if (!v || !v.url || isPreviewStream(v, v.url)) return;
         var qNorm = normalizeQualityLabel(v.resolutionDescription || qualityFromResolutionCode(v.resolution));
-        var obj = buildCastleStreamObj(v.url, qNorm, v.size || block.size, isPreview, tmdbInfo, season, episode, label, subs);
+        var obj = buildCastleStreamObj(v.url, qNorm, v.size || block.size, false, tmdbInfo, season, episode, label, subs);
         if (obj) streams.push(obj);
       });
       return streams;
@@ -7191,7 +7201,7 @@ var CryptoJS = (function () {
     var fallbackQ = qualityFromResolutionCode(requestedRes || 2);
     var actualQ = detectQualityFromUrl(mainUrl, fallbackQ);
     var sizeBytes = findSizeForQuality(videos, actualQ, block.size);
-    var mainObj = buildCastleStreamObj(mainUrl, actualQ, sizeBytes, isPreview, tmdbInfo, season, episode, label, subs);
+    var mainObj = buildCastleStreamObj(mainUrl, actualQ, sizeBytes, false, tmdbInfo, season, episode, label, subs);
     if (mainObj) streams.push(mainObj);
     return streams;
   }
@@ -7199,13 +7209,16 @@ var CryptoJS = (function () {
   function resolveTrackStreams(secKey, movieId, episodeId, languageId, tmdbInfo, season, episode, label) {
     return fetchCastleVideo(secKey, movieId, episodeId, languageId, 2).then(function (baseRes) {
       var baseBlock = extractDataBlock(baseRes);
-      if (!baseBlock || baseBlock.permissionDenied || !baseBlock.videoUrl || hasAdultUrl(baseBlock.videoUrl)) {
+      if (isBlockedCastleBlock(baseBlock) || !baseBlock.videoUrl || hasAdultUrl(baseBlock.videoUrl)) {
         return [];
       }
 
       var baseUrl = String(baseBlock.videoUrl);
       var subs = extractCastleSubtitles(baseBlock);
-      var isPreview = Boolean(baseBlock.isPreview || /index_preview/i.test(baseUrl));
+      var isPreview = isPreviewStream(baseBlock, baseUrl);
+      if (isPreview) {
+        return [];
+      }
       var videos = Array.isArray(baseBlock.videos) ? baseBlock.videos : [];
       var hasPerItemUrls = videos.some(function (v) { return Boolean(v && v.url); });
       if (hasPerItemUrls) {

@@ -20,9 +20,11 @@
 /* =========================================================================
    CONFIG BLOCK: If site changes domain, update ONLY the URLs in this block.
    ========================================================================= */
-var BASE_URL = 'https://net89.cc';
-var VERIFY_BASE = 'https://net89.cc';
+var BASE_URL = 'https://net90.cc';
+var VERIFY_BASE = 'https://net90.cc';
+// Note: net77.cc is CF-challenged; net89.cc / net52.cc 301 redirect to net90.cc.
 var VERIFY_FALLBACK_BASES = [
+    'https://net90.cc',
     'https://net89.cc',
     'https://net52.cc'
 ];
@@ -83,6 +85,20 @@ function safeFetch(url, options, timeoutMs) {
         clearTimeout(timer);
         throw err;
     });
+}
+
+function getHeader(headers, name) {
+    if (!headers || !name) return '';
+    if (typeof headers.get === 'function') {
+        return headers.get(name) || headers.get(name.toLowerCase()) || '';
+    }
+    var lower = name.toLowerCase();
+    for (var k in headers) {
+        if (Object.prototype.hasOwnProperty.call(headers, k) && k.toLowerCase() === lower) {
+            return headers[k] || '';
+        }
+    }
+    return '';
 }
 
 function generateUUID() {
@@ -165,7 +181,7 @@ async function postVerifyHandshake(startOrigin, formBody) {
             redirect: 'manual'
         }, 6000);
 
-        var setCookie = res.headers.get('set-cookie');
+        var setCookie = getHeader(res.headers, 'set-cookie');
         if (setCookie && setCookie.indexOf('t_hash_t=') >= 0) {
             var m = setCookie.match(/t_hash_t=([^;]+)/);
             if (m) {
@@ -174,7 +190,7 @@ async function postVerifyHandshake(startOrigin, formBody) {
         }
 
         if (res.status >= 300 && res.status < 400) {
-            var loc = res.headers.get('location');
+            var loc = getHeader(res.headers, 'location');
             var nextUrl = resolveRedirectUrl(loc, currentUrl);
             if (nextUrl && nextUrl !== currentUrl) {
                 currentUrl = nextUrl;
@@ -232,21 +248,89 @@ async function getSessionCookie(forceRefresh) {
     }
 }
 
+function isPlaceholderPlaylist(m3u8Text) {
+    return /\/files\/220884\/|in=unknown::/i.test(String(m3u8Text || ''));
+}
+
+function isPlayerResponseValid(pJson) {
+    if (!pJson || !pJson.video_link) return false;
+    if (pJson.status !== 'ok') return false;
+    if (String(pJson.usertoken || '').toLowerCase() === 'none') return false;
+    if (String(pJson.video_link).indexOf('?in=') === -1) return false;
+    return true;
+}
+
+function resolvePlaylistUrl(rawUrl, baseUrl) {
+    var u = String(rawUrl || '').trim();
+    if (!u || /^https?:\/\//i.test(u)) return u;
+    if (!baseUrl) return u;
+    try {
+        return new URL(u, baseUrl).href;
+    } catch (_) {
+        if (u.charAt(0) === '/') {
+            var m = String(baseUrl).match(/^(https?:\/\/[^\/]+)/);
+            return m ? m[1] + u : u;
+        }
+        return String(baseUrl).replace(/\/[^\/]*$/, '/') + u;
+    }
+}
+
+function inferTierFromResolution(w, h) {
+    var maxDim = Math.max(w || 0, h || 0);
+    if (maxDim >= 3800) return '4k';
+    if (maxDim >= 2500) return '1440p';
+    if (maxDim >= 1800) return '1080p';
+    if (maxDim >= 1200) return '720p';
+    if (maxDim >= 640) return '480p';
+    return '';
+}
+
 /**
- * Parses Master HLS playlist to extract audio tracks, subtitles, and max resolution.
+ * Parses Master HLS playlist to extract audio tracks, subtitles, variants, and max resolution.
  */
 function parseMasterPlaylist(m3u8Text, baseUrl) {
     var audios = [];
     var subs = [];
+    var variants = [];
     var lines = m3u8Text.split('\n');
-    var has1080p = false;
-    var has720p = false;
+    var maxW = 0;
+    var maxH = 0;
+    var variantCount = 0;
+    var pendingVariant = null;
+    var firstAudioUrl = '';
+    var hasMediaSegments = false;
+    var isDecoy = isPlaceholderPlaylist(m3u8Text);
 
     for (var i = 0; i < lines.length; i++) {
-        var line = lines[i];
-        if (line.indexOf('#EXT-X-MEDIA:TYPE=AUDIO') === 0) {
+        var line = lines[i].trim();
+        if (!line) continue;
+
+        if (pendingVariant && line.charAt(0) !== '#') {
+            var variantUrl = resolvePlaylistUrl(line, baseUrl);
+            var tierMatch = variantUrl.match(/\/(\d{3,4}p|4k|uhd)\/[^\/?]+\.m3u8/i);
+            var tierParam = tierMatch ? tierMatch[1].toLowerCase() : inferTierFromResolution(pendingVariant.w, pendingVariant.h);
+            variants.push({
+                url: variantUrl,
+                w: pendingVariant.w,
+                h: pendingVariant.h,
+                pixels: pendingVariant.w * pendingVariant.h,
+                maxDim: Math.max(pendingVariant.w, pendingVariant.h),
+                bw: pendingVariant.bw,
+                tierParam: tierParam
+            });
+            pendingVariant = null;
+            continue;
+        }
+
+        if (line.indexOf('#EXTINF:') === 0) {
+            hasMediaSegments = true;
+        } else if (line.indexOf('#EXT-X-MEDIA:TYPE=AUDIO') === 0) {
             var nameMatch = line.match(/NAME="([^"]+)"/);
             var langMatch = line.match(/LANGUAGE="([^"]+)"/);
+            var audioUriMatch = line.match(/URI="([^"]+)"/);
+            if (audioUriMatch && !firstAudioUrl && audioUriMatch[1].indexOf(':///') === -1) {
+                firstAudioUrl = resolvePlaylistUrl(audioUriMatch[1], baseUrl);
+            }
             var name = nameMatch ? nameMatch[1].replace(/^(?:\[\d+\]|\d+\.)\s*/, '').trim() : '';
             var lang = langMatch ? langMatch[1].trim() : '';
             audios.push({ name: name, lang: lang });
@@ -257,31 +341,35 @@ function parseMasterPlaylist(m3u8Text, baseUrl) {
             var sName = subNameMatch ? subNameMatch[1].replace(/^(?:\[\d+\]|\d+\.)\s*/, '').trim() : '';
             var sLang = subLangMatch ? subLangMatch[1].trim() : '';
             if (uriMatch) {
-                // Convert .m3u8 playlist wrapper into direct .vtt file
                 var rawVtt = uriMatch[1].replace(/\.m3u8(?=\?|$)/i, '.vtt');
-                var directVtt = rawVtt;
-                if (!/^https?:\/\//i.test(rawVtt) && baseUrl) {
-                    try {
-                        directVtt = new URL(rawVtt, baseUrl).href;
-                    } catch (_) {
-                        if (rawVtt.charAt(0) === '/') {
-                            var m = baseUrl.match(/^(https?:\/\/[^\/]+)/);
-                            directVtt = m ? m[1] + rawVtt : rawVtt;
-                        } else {
-                            directVtt = baseUrl.replace(/\/[^\/]*$/, '/') + rawVtt;
-                        }
-                    }
-                }
+                var directVtt = resolvePlaylistUrl(rawVtt, baseUrl);
                 subs.push({
                     lang: sName || sLang || 'English',
                     url: directVtt
                 });
             }
         } else if (line.indexOf('#EXT-X-STREAM-INF:') === 0) {
-            if (/RESOLUTION=1920x1080/i.test(line)) has1080p = true;
-            if (/RESOLUTION=1280x720/i.test(line)) has720p = true;
+            variantCount++;
+            var resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+            var bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+            var vw = resMatch ? parseInt(resMatch[1], 10) : 0;
+            var vh = resMatch ? parseInt(resMatch[2], 10) : 0;
+            var bw = bwMatch ? parseInt(bwMatch[1], 10) : 0;
+            if (vw > maxW) maxW = vw;
+            if (vh > maxH) maxH = vh;
+            pendingVariant = { w: vw, h: vh, bw: bw };
         }
     }
+
+    variants.sort(function(a, b) {
+        if (b.pixels !== a.pixels) return b.pixels - a.pixels;
+        if (b.maxDim !== a.maxDim) return b.maxDim - a.maxDim;
+        return b.bw - a.bw;
+    });
+    var highestVariant = variants.length > 0 ? variants[0] : null;
+    var firstVariantUrl = highestVariant ? highestVariant.url : (hasMediaSegments ? baseUrl : '');
+    var highestTierParam = (variantCount > 1 && highestVariant) ? highestVariant.tierParam : '';
+    var maxPixels = highestVariant ? highestVariant.pixels : (maxW * maxH);
 
     var seenLangs = {};
     var distinctLangs = [];
@@ -304,13 +392,24 @@ function parseMasterPlaylist(m3u8Text, baseUrl) {
         ? '[MULTI] [' + distinctLangs.slice(0, 5).join(' · ') + ']'
         : (distinctLangs[0] ? '[' + distinctLangs[0] + ']' : '[ENG]');
     var primaryTag = isMulti ? 'multi' : (distinctLangs[0] ? distinctLangs[0].toLowerCase() : 'eng');
-    var quality = has1080p ? '1080p' : (has720p ? '720p' : 'Auto');
+    var quality = 'Auto';
+    if (maxW >= 3800 || maxH >= 2100) quality = '4K';
+    else if (maxW >= 2500 || maxH >= 1400) quality = '1440p';
+    else if (maxW >= 1800 || maxH >= 900) quality = '1080p';
+    else if (maxW >= 1200 || maxH >= 650) quality = '720p';
+    else if (maxW >= 640 || maxH >= 440) quality = '480p';
 
     return {
         badge: badge,
         primaryTag: primaryTag,
         quality: quality,
-        subs: subs
+        subs: subs,
+        firstVariantUrl: firstVariantUrl,
+        firstAudioUrl: firstAudioUrl,
+        highestTierParam: highestTierParam,
+        maxPixels: maxPixels,
+        variants: variants,
+        isDecoy: isDecoy
     };
 }
 
@@ -680,9 +779,9 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
     if (!pRes.ok) return null;
     var pJson = await pRes.json();
 
-    var isStatusValid = pJson && pJson.status === 'ok' && Boolean(pJson.video_link);
+    var isStatusValid = isPlayerResponseValid(pJson);
     if (!isStatusValid) {
-        console.log('[Net77] Status "' + (pJson ? pJson.status : 'null') + '", refreshing session cookie...');
+        console.log('[Net77] Status "' + (pJson ? pJson.status : 'null') + '" (usertoken="' + (pJson && pJson.usertoken ? pJson.usertoken : 'none') + '"), refreshing session cookie...');
         var freshCookie = await getSessionCookie(true);
         if (freshCookie) {
             var freshRaw = decodeURIComponent(freshCookie.replace(/^t_hash_t=/, ''));
@@ -696,8 +795,11 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
         }
     }
 
-    var hasValidStream = pJson && (pJson.status === 'ok' || pJson.status === 'otp') && Boolean(pJson.video_link);
-    if (!hasValidStream) return null;
+    var hasValidStream = isPlayerResponseValid(pJson);
+    if (!hasValidStream) {
+        console.log('[Net77] Rejecting unauthenticated/ad stream (status="' + (pJson ? pJson.status : 'null') + '", usertoken="' + (pJson && pJson.usertoken ? pJson.usertoken : 'none') + '")');
+        return null;
+    }
 
     if (pJson.referer && /^https?:\/\//i.test(pJson.referer)) {
         activeVerifyBase = normalizeOrigin(pJson.referer, activeVerifyBase);
@@ -720,11 +822,15 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
         if (plRes.ok) {
             var plText = await plRes.text();
             if (plText && plText.indexOf('#EXTM3U') >= 0) {
-                playlistInfo = parseMasterPlaylist(plText, pJson.video_link);
+                if (isPlaceholderPlaylist(plText)) {
+                    console.log('[Net77] Rejecting placeholder/ad HLS playlist');
+                } else {
+                    playlistInfo = parseMasterPlaylist(plText, pJson.video_link);
+                }
             }
         }
         if (!playlistInfo) {
-            console.log('[Net77] Master playlist returned HTTP ' + plRes.status + ', refreshing session/referer...');
+            console.log('[Net77] Master playlist returned HTTP ' + plRes.status + ' or placeholder, refreshing session/referer...');
             var retryCookie = await getSessionCookie(true);
             if (retryCookie) {
                 headers['Cookie'] = retryCookie;
@@ -735,7 +841,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
             var pRetryRes = await safeFetch(playerUrl, { headers: headers });
             if (pRetryRes.ok) {
                 var pRetryJson = await pRetryRes.json();
-                if (pRetryJson && pRetryJson.video_link) {
+                if (isPlayerResponseValid(pRetryJson)) {
                     pJson = pRetryJson;
                     if (pJson.referer && /^https?:\/\//i.test(pJson.referer)) {
                         activeVerifyBase = normalizeOrigin(pJson.referer, activeVerifyBase);
@@ -750,7 +856,7 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
                     });
                     if (plRetryRes.ok) {
                         var plRetryText = await plRetryRes.text();
-                        if (plRetryText && plRetryText.indexOf('#EXTM3U') >= 0) {
+                        if (plRetryText && plRetryText.indexOf('#EXTM3U') >= 0 && !isPlaceholderPlaylist(plRetryText)) {
                             playlistInfo = parseMasterPlaylist(plRetryText, pJson.video_link);
                         }
                     }
@@ -761,7 +867,50 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
         console.warn('[Net77] Master playlist probe warning:', e.message);
     }
 
-    if (!playlistInfo) return null;
+    if (!playlistInfo || playlistInfo.isDecoy || !playlistInfo.firstVariantUrl) return null;
+
+    var streamHeaders = {
+        'User-Agent': DEFAULT_HEADERS['User-Agent'],
+        'Referer': streamReferer,
+        'Cookie': activeCookie
+    };
+
+    // Pin highest resolution tier so players honoring DEFAULT=YES on 720p do not downgrade
+    var selectedStreamUrl = resolvePlaylistUrl(pJson.video_link, cachedApiBase);
+    if (playlistInfo.highestTierParam && !/[?&]q=/i.test(selectedStreamUrl)) {
+        try {
+            var pinnedUrl = selectedStreamUrl + (selectedStreamUrl.indexOf('?') >= 0 ? '&' : '?') + 'q=' + encodeURIComponent(playlistInfo.highestTierParam);
+            var pinnedRes = await safeFetch(pinnedUrl, { headers: streamHeaders }, 3000);
+            if (pinnedRes && pinnedRes.ok) {
+                var pinnedText = await pinnedRes.text();
+                if (pinnedText && pinnedText.indexOf('#EXTM3U') >= 0 && !isPlaceholderPlaylist(pinnedText)) {
+                    var pinnedInfo = parseMasterPlaylist(pinnedText, pinnedUrl);
+                    if (!pinnedInfo.isDecoy && pinnedInfo.firstVariantUrl && pinnedInfo.maxPixels >= playlistInfo.maxPixels) {
+                        selectedStreamUrl = pinnedUrl;
+                        playlistInfo = pinnedInfo;
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+
+    // Live health check on selected video variant and audio track
+    try {
+        var healthChecks = await Promise.all([
+            safeFetch(playlistInfo.firstVariantUrl, { headers: streamHeaders }, 3500).catch(function() { return { ok: false }; }),
+            playlistInfo.firstAudioUrl
+                ? safeFetch(playlistInfo.firstAudioUrl, { headers: streamHeaders }, 3500).catch(function() { return { ok: false }; })
+                : Promise.resolve({ ok: true })
+        ]);
+        if (!healthChecks[1] || !healthChecks[1].ok) return null;
+        if (!healthChecks[0] || !healthChecks[0].ok) return null;
+        var vCheckText = await healthChecks[0].text();
+        if (!vCheckText || vCheckText.indexOf('#EXTM3U') === -1 || isPlaceholderPlaylist(vCheckText)) {
+            return null;
+        }
+    } catch (_) {
+        return null;
+    }
 
         var epTag = !isMovie ? ('S' + (season < 10 ? '0' : '') + season + 'E' + (episode < 10 ? '0' : '') + episode) : '';
         var streamTitle = isMovie
@@ -774,18 +923,14 @@ async function searchAndResolveOtt(ott, meta, isMovie, season, episode, cookie) 
             name: displayName,
             title: streamTitle,
             rawTitle: selectedTitle,
-            url: pJson.video_link,
+            url: selectedStreamUrl,
             quality: playlistInfo.quality,
             size: isMovie ? '2.5 GB' : '900 MB',
             type: 'm3u8',
             format: 'hls',
             provider: 'net77',
             language: playlistInfo.primaryTag,
-            headers: {
-                'User-Agent': DEFAULT_HEADERS['User-Agent'],
-                'Referer': streamReferer,
-                'Cookie': activeCookie
-            },
+            headers: streamHeaders,
             subtitles: playlistInfo.subs
         };
     } catch (e) {
